@@ -207,7 +207,7 @@ void ExpectRaisedFactorRefused(SaveLevelContext& c) {
 
 } // namespace
 
-class ApiParitySaveLevelCorrectionTest : public ::testing::TestWithParam<ScalingTechnique> {};
+class ApiParitySaveLevelCorrectionTest : public ReleasesOpenFheContexts<::testing::TestWithParam<ScalingTechnique>> {};
 
 // A factor lowered before the context loads is applied as an integer multiply after the last SlotsToCoeffs rescale, exactly as OpenFHE does.
 TEST_P(ApiParitySaveLevelCorrectionTest, LoweredFactorIsExact) {
@@ -245,7 +245,7 @@ INSTANTIATE_TEST_SUITE_P(SaveLevelCorrection,
   ::testing::Values(FIXEDAUTO, FIXEDMANUAL, FLEXIBLEAUTO, FLEXIBLEAUTOEXT),
   [](const ::testing::TestParamInfo<ScalingTechnique>& info) { return std::string(ExactTechniqueName(info.param)); });
 
-class ApiParitySaveLevelPathTest : public ::testing::TestWithParam<BootstrapPath> {};
+class ApiParitySaveLevelPathTest : public ReleasesOpenFheContexts<::testing::TestWithParam<BootstrapPath>> {};
 
 // Each path reads the correction itself, so each must apply a factor lowered after load: a path that skipped the read would run the folded one.
 TEST_P(ApiParitySaveLevelPathTest, LoweredAfterLoadIsExact) {
@@ -280,9 +280,11 @@ INSTANTIATE_TEST_SUITE_P(SaveLevelPath,
   ::testing::Values(BootstrapPath::Single, BootstrapPath::MetaBts, BootstrapPath::InPlace),
   [](const ::testing::TestParamInfo<BootstrapPath>& info) { return std::string(PathName(info.param)); });
 
+class ApiParitySaveLevelTest : public ReleasesOpenFheContexts<::testing::Test> {};
+
 // A factor left at its default depends on the slot count, so after two setups the last one's factor is not the one the first folded.
 // The device must apply the first set's own, as OpenFHE does.
-TEST(ApiParitySaveLevelTest, MultiSlotDefaultFactors) {
+TEST_F(ApiParitySaveLevelTest, MultiSlotDefaultFactors) {
 	const std::vector<double> values = InputValues(kPackedSlots);
 	auto cc							 = MakeSmallContext({ FLEXIBLEAUTO, kBaseKeyDist, kSingleIteration, kSmallScaleMod, kPackedSlots });
 	auto keys						 = cc->KeyGen();
@@ -309,7 +311,7 @@ TEST(ApiParitySaveLevelTest, MultiSlotDefaultFactors) {
 
 // The scaling factor reaching ModRaise is fixed at setup, so an input whose own differs from its level's is refused, not silently
 // mis-scaled. The input stays on the host until the bootstrap so that the edited factor is the one a device uploads.
-TEST(ApiParitySaveLevelTest, InputScalingFactorIsChecked) {
+TEST_F(ApiParitySaveLevelTest, InputScalingFactorIsChecked) {
 	auto c = SetUpSaveLevelContext(FLEXIBLEAUTO, kBaseKeyDist, kSingleIteration);
 	c.cc->LoadContext(c.keys.publicKey);
 	c.cc->SetAutoLoadCiphertexts(false);
@@ -323,7 +325,7 @@ TEST(ApiParitySaveLevelTest, InputScalingFactorIsChecked) {
 }
 
 // The degree is checked when the bootstrap runs, not at setup or load, so a factor below it is accepted until then on every backend.
-TEST(ApiParityBootstrapRefusalTest, SaveLevelBootstrapRefusesDegreeAboveCorrection) {
+TEST_F(ApiParityBootstrapRefusalTest, SaveLevelBootstrapRefusesDegreeAboveCorrection) {
 	auto cc	  = MakeSmallContext({ FIXEDAUTO, kBaseKeyDist, kSingleIteration, kRefusalScaleMod, kSparseSlots });
 	auto keys = cc->KeyGen();
 	cc->EvalMultKeyGen(keys.secretKey);
@@ -349,10 +351,12 @@ void ReleaseRegisteredContexts() {
 
 } // namespace
 
+class ApiParitySaveLevelSerializationTest : public ReleasesOpenFheContexts<::testing::Test> {};
+
 // An archive written before the level saving existed holds no switch, so it must load as a switch-off context and write back as the same
 // bytes: the switch rides in a bit of lDec that a switch-off precomputation leaves clear. Only the scheme section is compared, because a
 // statically linked OpenFHE (this binary) drops two cereal class-version registrations, which the crypto parameters before it then write as 0.
-TEST(ApiParitySaveLevelSerializationTest, SwitchOffArchiveIsByteIdentical) {
+TEST_F(ApiParitySaveLevelSerializationTest, SwitchOffArchiveIsByteIdentical) {
 	const std::string path = std::string(FIDESLIB_TEST_DATA_DIR) + "/precom-switch-off-ae9797f4.bin";
 	std::ifstream file(path, std::ios::binary);
 	ASSERT_TRUE(file.is_open()) << path;
@@ -394,7 +398,7 @@ TEST(ApiParitySaveLevelSerializationTest, SwitchOffArchiveIsByteIdentical) {
 
 // The switch survives an archive, which carries the factor but not the encoded matrices: precomputing again on the reader must fold the
 // same correction.
-TEST(ApiParitySaveLevelSerializationTest, SwitchOnArchiveRoundTrips) {
+TEST_F(ApiParitySaveLevelSerializationTest, SwitchOnArchiveRoundTrips) {
 	auto cc	   = MakeSmallContext({ FLEXIBLEAUTO, kBaseKeyDist, kSingleIteration, kSmallScaleMod, kSparseSlots });
 	auto& host = LbCc(cc);
 	host->EvalBootstrapSetup(

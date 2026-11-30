@@ -683,8 +683,15 @@ std::string ExactBootstrapShapeName(const ::testing::TestParamInfo<ExactBootstra
 
 } // namespace
 
-class ApiParityExactBootstrapTest : public ::testing::TestWithParam<ExactBootstrapShape> {
+class ApiParityExactBootstrapTest : public ReleasesOpenFheContexts<::testing::TestWithParam<ExactBootstrapShape>> {
   protected:
+	// The facade context goes first, so its engine tears down before the release clears OpenFHE's key maps.
+	void TearDown() override {
+		cc	 = nullptr;
+		keys = {};
+		ReleasesOpenFheContexts::TearDown();
+	}
+
 	CryptoContext<DCRTPoly> cc;
 	KeyPair<DCRTPoly> keys;
 	std::vector<double> v1;
@@ -825,10 +832,10 @@ void ExpectBootstrapRefusesDegree(Circuit circuit) {
 } // namespace
 
 // Runs on every backend: the engines refuse a degree above the correction factor as OpenFHE does, instead of wrapping the unsigned difference.
-TEST(ApiParityBootstrapRefusalTest, StcFirstRefusesDegreeAboveCorrection) {
+TEST_F(ApiParityBootstrapRefusalTest, StcFirstRefusesDegreeAboveCorrection) {
 	ExpectBootstrapRefusesDegree(Circuit::StCFirst);
 }
 
-TEST(ApiParityBootstrapRefusalTest, ModRaiseFirstRefusesDegreeAboveCorrection) {
+TEST_F(ApiParityBootstrapRefusalTest, ModRaiseFirstRefusesDegreeAboveCorrection) {
 	ExpectBootstrapRefusesDegree(Circuit::ModRaiseFirst);
 }

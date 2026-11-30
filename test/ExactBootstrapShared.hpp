@@ -177,6 +177,18 @@ inline void ExpectBootstrapPrecision(fideslib::CryptoContext<fideslib::DCRTPoly>
 	std::cout << "[parity] precision " << bits << " bits\n";
 }
 
+// OpenFHE's factory keeps every context, bootstrap precomputation included, until it is released. Upstream's UnitTestBootstrap releases
+// them after each test; without that these suites hold every one at once.
+template <typename Base> class ReleasesOpenFheContexts : public Base {
+  protected:
+	void TearDown() override {
+		lbcrypto::CryptoContextFactory<lbcrypto::DCRTPoly>::ReleaseAllContexts();
+	}
+};
+
+// The refusal tests of both suites build their own contexts.
+class ApiParityBootstrapRefusalTest : public ReleasesOpenFheContexts<::testing::Test> {};
+
 // q0 / 2^40 is 2^20 here, above any correction factor OpenFHE derives for this ring, so every bootstrap circuit must refuse the context.
 inline constexpr uint32_t kRefusalScaleMod	= 40;
 inline constexpr const char* kDegreeRefusal = "must be less than or equal to the correction factor";
