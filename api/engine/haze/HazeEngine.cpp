@@ -522,6 +522,12 @@ void HazeEngine::markOutput(CryptoContextImpl<DCRTPoly>& /*ctx*/, Ciphertext<DCR
 	if (executed_) {
 		throw std::runtime_error("haze backend: value was a program-local; declare it with MarkOutput before the first Decrypt");
 	}
+	// A rescale lowers the scale degree by one; at scale degree 1 that divides out the scale the
+	// value was encoded at, and what is left cannot be decoded: haze takes no decode metadata for
+	// it, so the written program could not describe it.
+	if (payload->noiseScaleDeg == 0) {
+		throw std::runtime_error("haze backend: an output at scale degree 0 cannot be decoded: a rescale removed the scale it was encoded at; drop levels with SetLevel instead of rescaling a ciphertext at scale degree 1");
+	}
 	for (const auto& existing : outputs_) {
 		if (existing.lock() == payload) {
 			return;
@@ -544,6 +550,19 @@ void HazeEngine::materialize() {
 		for (const auto& comp : payload->components) {
 			for (std::size_t t = 0; t < payload->towers; ++t) {
 				hazeCheck(hazeTagOutput(comp[t]), "hazeTagOutput");
+			}
+		}
+		// How each component is decoded (OpenFHE's scaling factor, scale degree and slots, as the
+		// payload tracks them), so that the written program's template for it carries them and a
+		// replay elsewhere yields a ciphertext its owner can decrypt. Any residue names the whole
+		// component.
+		hazeOutputMetadata metadata{};
+		metadata.scaling_factor	 = payload->scalingFactor;
+		metadata.noise_scale_deg = static_cast<uint32_t>(payload->noiseScaleDeg);
+		metadata.slots			 = static_cast<uint32_t>(payload->slots);
+		if (payload->towers > 0) {
+			for (const auto& comp : payload->components) {
+				hazeCheck(hazeSetOutputMetadata(comp[0], &metadata), "hazeSetOutputMetadata");
 			}
 		}
 		// The name each component goes by in the outputs index, read before the finalize
