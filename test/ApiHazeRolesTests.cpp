@@ -1,17 +1,25 @@
 //
-// The haze engine's recording modes: trace-only recording (FIDESLIB_HAZE_TRACE_ONLY=1) and the
+// The haze engine's recording modes: trace-only recording (FIDESLIB_HAZE_TRACE_ONLY=1), the
 // roles file it writes beside every program (fideslib.input_roles.json), with
-// FIDESLIB_HAZE_OMIT_INPUTS. Each test sets its own environment, records one small program in a
-// fresh runs directory and reads what the engine left there. haze only: on any other backend
-// nothing is recorded.
+// FIDESLIB_HAZE_OMIT_INPUTS, and the decode metadata each output's ciphertext template carries. Each test sets its own environment, records one small program
+// in a fresh runs directory and reads what the engine left there. haze only: on any other backend nothing is recorded.
 //
 #include <gtest/gtest.h>
 
+#include <openfhe.h>
+
+#include <ciphertext-ser.h>
+#include <cryptocontext-ser.h>
+#include <key/key-ser.h>
+#include <scheme/ckksrns/ckksrns-ser.h>
+
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <unistd.h>
 #include <utility>
@@ -111,6 +119,27 @@ std::string Field(const std::string& line, const std::string& key) {
 		return {};
 	const size_t from = at + open.size();
 	return line.substr(from, line.find('"', from) - from);
+}
+
+// One entry of the roles file's "outputs" array: the name its component goes by in the program.
+struct OutputLine {
+	std::string name, tag;
+};
+
+std::vector<OutputLine> OutputRoles(const fs::path& rolesFile) {
+	std::vector<OutputLine> outputs;
+	std::ifstream in(rolesFile);
+	std::string line;
+	bool inOutputs = false;
+	while (std::getline(in, line)) {
+		if (line.find("\"outputs\": [") != std::string::npos) {
+			inOutputs = true;
+			continue;
+		}
+		if (inOutputs && line.find("{\"name\"") != std::string::npos)
+			outputs.push_back({ Field(line, "name"), Field(line, "tag") });
+	}
+	return outputs;
 }
 
 std::vector<RoleLine> InputRoles(const fs::path& rolesFile) {
@@ -275,5 +304,87 @@ FIDES_TEST_IF(OnHaze(), HazeRoles, RolesNameEveryInputAndOmitKeepsConstants) {
 		}
 		EXPECT_GE(constants, 2u) << "the untagged plaintext and the monomial";
 		EXPECT_EQ(tagged, 1u);
+	}
+}
+
+// Each output's ciphertext template in the written program carries how it is decoded: the
+// scaling factor, scale degree and slots of the ciphertext it stands for. A sum keeps scale
+// degree 1; a product with a plaintext, not yet rescaled (FIXEDAUTO rescales lazily), has scale
+// degree 2 at the square of the scale. Without them a template keeps haze's defaults (scale 1,
+// no slots), and a replayed output cannot be decoded.
+FIDES_TEST_IF(OnHaze(), HazeRoles, OutputTemplatesCarryDecodeMetadata) {
+	RunsDir runs("output-metadata");
+	ScopedEnv env;
+	env.set("FIDESLIB_HAZE_RUNS_DIR", runs.root().string());
+	env.set("FIDESLIB_HAZE_KEEP_RUNS", "1");
+	env.unset("FIDESLIB_HAZE_TRACE_ONLY");
+	env.unset("FIDESLIB_HAZE_PROGRAM_KEY");
+	env.unset("FIDESLIB_HAZE_OMIT_INPUTS");
+	{
+		Context c	 = MakeContext();
+		auto input	 = c.cc->MakeCKKSPackedPlaintext(kValues);
+		auto ct		 = c.cc->Encrypt(input, c.keys.publicKey);
+		auto weights = c.cc->MakeCKKSPackedPlaintext(std::vector<double>(kValues.size(), 2.0));
+		auto sum	 = c.cc->EvalAdd(ct, ct);
+		auto product = c.cc->EvalMult(ct, weights);
+		sum->tag	 = "sum";
+		product->tag = "product";
+		c.cc->MarkOutput(sum);
+		c.cc->MarkOutput(product);
+		auto got = DecryptValues(c, product, kValues.size());
+		for (size_t i = 0; i < kValues.size(); ++i)
+			EXPECT_NEAR(got[i], 2.0 * kValues[i], 1e-3) << "slot " << i;
+
+		const fs::path program = runs.programDir();
+		ASSERT_FALSE(program.empty());
+		const fs::path rolesFile = program / "fideslib.input_roles.json";
+		ASSERT_TRUE(fs::exists(rolesFile));
+		SCOPED_TRACE(Slurp(rolesFile));
+		const auto outputs = OutputRoles(rolesFile);
+		ASSERT_EQ(outputs.size(), 4u) << "two outputs of two components each";
+
+		double sumScale = 0, productScale = 0;
+		for (const auto& output : outputs) {
+			const fs::path path = program / "ciphertext_templates" / (output.name + ".template");
+			ASSERT_TRUE(fs::exists(path)) << path;
+			lbcrypto::Ciphertext<lbcrypto::DCRTPoly> tpl;
+			ASSERT_TRUE(lbcrypto::Serial::DeserializeFromFile(path.string(), tpl, lbcrypto::SerType::BINARY)) << path;
+			EXPECT_EQ(tpl->GetSlots(), kValues.size()) << output.tag << " " << output.name << ": slots";
+			if (output.tag == "sum") {
+				EXPECT_EQ(tpl->GetNoiseScaleDeg(), 1u) << output.name << ": a sum's scale degree";
+				sumScale = tpl->GetScalingFactor();
+			} else {
+				EXPECT_EQ(output.tag, "product");
+				EXPECT_EQ(tpl->GetNoiseScaleDeg(), 2u) << output.name << ": an unrescaled product's scale degree";
+				productScale = tpl->GetScalingFactor();
+			}
+		}
+		EXPECT_GT(sumScale, 1.0) << "a sum's scaling factor is its ciphertext's, not the default";
+		EXPECT_NEAR(productScale / (sumScale * sumScale), 1.0, 1e-9) << "an unrescaled product is at the square of the scale";
+	}
+}
+
+// An output at scale degree 0 (a ciphertext at scale degree 1, rescaled: the rescale divides out
+// the scale it was encoded at) cannot be decoded, so declaring one fails and says why, rather
+// than writing a program whose template for it nobody can decode.
+FIDES_TEST_IF(OnHaze(), HazeRoles, OutputAtScaleDegreeZeroIsRefused) {
+	RunsDir runs("output-degree-zero");
+	ScopedEnv env;
+	env.set("FIDESLIB_HAZE_RUNS_DIR", runs.root().string());
+	env.unset("FIDESLIB_HAZE_TRACE_ONLY");
+	env.unset("FIDESLIB_HAZE_PROGRAM_KEY");
+	env.unset("FIDESLIB_HAZE_OMIT_INPUTS");
+	{
+		Context c  = MakeContext();
+		auto input = c.cc->MakeCKKSPackedPlaintext(kValues);
+		auto ct	   = c.cc->Encrypt(input, c.keys.publicKey);
+		c.cc->RescaleInPlace(ct);
+		ASSERT_EQ(ct->GetNoiseScaleDeg(), 0u) << "the rescale this test relies on";
+		try {
+			c.cc->MarkOutput(ct);
+			FAIL() << "declaring an output at scale degree 0 succeeded";
+		} catch (const std::runtime_error& e) {
+			EXPECT_NE(std::string(e.what()).find("scale degree 0 cannot be decoded"), std::string::npos) << e.what();
+		}
 	}
 }

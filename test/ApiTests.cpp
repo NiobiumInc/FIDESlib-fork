@@ -493,7 +493,7 @@ TEST_F(CKKSTest, EvalRotateManyMixedLevels) {
 	auto pt = cc->MakeCKKSPackedPlaintext(v1);
 	auto a	= cc->Encrypt(pt, keys.publicKey);
 	auto b	= cc->Encrypt(pt, keys.publicKey);
-	cc->RescaleInPlace(b); // b is now one level deeper than a
+	CryptoContextImpl<DCRTPoly>::SetLevel(b, b->GetLevel() + 1); // b is now one level deeper than a, at a's scale
 	std::vector<Ciphertext<DCRTPoly>> cts{ a, b };
 	auto many = cc->EvalRotateMany(cts, 1);
 	ASSERT_EQ(many.size(), 2u);
