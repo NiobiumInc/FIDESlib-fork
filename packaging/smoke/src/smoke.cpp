@@ -10,7 +10,7 @@
 //
 // The backend comes from FIDESLIB_BACKEND (cpu | haze). On haze the default replay
 // target is the in-process simulator, which needs no external replay binary;
-// FIDESLIB_HAZE_TARGET selects FUNC_SIM or an FPGA device instead.
+// FIDESLIB_HAZE_TARGET selects FUNC_SIM, the Fog's FPGA (FOG) or an FPGA device instead.
 
 #include <fideslib.hpp>
 #include "BackendEnv.hpp"
@@ -27,11 +27,16 @@ namespace {
 // plaintext domain; this only absorbs encode/decode rounding.
 constexpr double kTolerance = 1e-6;
 
-// Hardware targets use ring_dim=65536. Harmless but much slower on the
-// simulators, so it is opt-in rather than the default.
+// Hardware targets use ring_dim=65536: the Fog's FPGA (FOG) and the compiler's FPGA
+// device targets (FPGA...). Harmless but much slower on the simulators, so it is
+// opt-in rather than the default.
 bool wantsLargeRing() {
 	const char* t = std::getenv("FIDESLIB_HAZE_TARGET");
-	return t != nullptr && std::string(t).rfind("FPGA", 0) == 0;
+	if (t == nullptr) {
+		return false;
+	}
+	const std::string target(t);
+	return target == "FOG" || target.rfind("FPGA", 0) == 0;
 }
 
 } // namespace
