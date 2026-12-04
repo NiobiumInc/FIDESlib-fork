@@ -427,3 +427,78 @@ FIDES_TEST_IF(OnHaze(), HazeRoles, OutputAtScaleDegreeZeroIsRefused) {
 		}
 	}
 }
+
+namespace {
+
+// Records x * x for a ciphertext input x (tagged `tag` before it is uploaded, as one read from a
+// file is), with the relinearization key, into an output tagged "y"; returns the program
+// directory. `traceOnly` writes the program without running it.
+fs::path RecordProduct(RunsDir& runs, const std::string& tag, bool traceOnly) {
+	ScopedEnv env;
+	env.set("FIDESLIB_HAZE_RUNS_DIR", runs.root().string());
+	env.set("FIDESLIB_HAZE_KEEP_RUNS", "1");
+	env.unset("FIDESLIB_HAZE_PROGRAM_KEY");
+	env.unset("FIDESLIB_HAZE_OMIT_INPUTS");
+	if (traceOnly) {
+		env.set("FIDESLIB_HAZE_TRACE_ONLY", "1");
+	} else {
+		env.unset("FIDESLIB_HAZE_TRACE_ONLY");
+	}
+	Context c = MakeContext();
+	c.cc->SetAutoLoadCiphertexts(false);
+	auto input = c.cc->MakeCKKSPackedPlaintext(kValues);
+	auto ct	   = c.cc->Encrypt(input, c.keys.publicKey);
+	ct->tag	   = tag;
+	c.cc->LoadCiphertext(ct);
+	auto product = c.cc->EvalMult(ct, ct);
+	product->tag = "y";
+	c.cc->MarkOutput(product);
+	auto got = DecryptValues(c, product, kValues.size());
+	if (!traceOnly) {
+		for (size_t i = 0; i < kValues.size(); ++i)
+			EXPECT_NEAR(got[i], kValues[i] * kValues[i], 1e-2) << "slot " << i;
+	}
+	return runs.programDir();
+}
+
+// The written program's file with `extension`, if any.
+std::optional<fs::path> Written(const fs::path& dir, const std::string& extension) {
+	for (const auto& entry : fs::directory_iterator(dir))
+		if (entry.path().extension() == extension)
+			return entry.path();
+	return std::nullopt;
+}
+
+} // namespace
+
+// The binding labels: a tagged ciphertext input, the relinearization key and a tagged output give
+// the written program a binding record and output metadata, which its fhetch_replay.json names,
+// whether the program runs or is only written.
+FIDES_TEST_IF(OnHaze(), HazeRoles, LabelsGiveTheProgramABindingRecord) {
+	for (const bool traceOnly : { false, true }) {
+		SCOPED_TRACE(traceOnly ? "trace-only" : "run");
+		RunsDir runs(traceOnly ? "labels-trace" : "labels-run");
+		const fs::path program = RecordProduct(runs, "x", traceOnly);
+		ASSERT_FALSE(program.empty());
+		const auto record	= Written(program, ".nbbr");
+		const auto metadata = Written(program, ".nbom");
+		ASSERT_TRUE(record.has_value()) << "no binding record in " << program;
+		ASSERT_TRUE(metadata.has_value()) << "no output metadata in " << program;
+		const std::string config = Slurp(program / "fhetch_replay.json");
+		EXPECT_NE(config.find(record->filename().string()), std::string::npos) << config;
+		EXPECT_NE(config.find(metadata->filename().string()), std::string::npos) << config;
+	}
+}
+
+// A ciphertext input without a tag, or with one no label can carry, has no name to bind by: the
+// program is written without binding labels, so with neither file, and runs all the same.
+FIDES_TEST_IF(OnHaze(), HazeRoles, UnnamedCiphertextInputLeavesNoBindingRecord) {
+	for (const std::string tag : { "", "x y" }) {
+		SCOPED_TRACE("tag \"" + tag + "\"");
+		RunsDir runs("labels-unnamed");
+		const fs::path program = RecordProduct(runs, tag, false);
+		ASSERT_FALSE(program.empty());
+		EXPECT_FALSE(Written(program, ".nbbr").has_value());
+		EXPECT_FALSE(Written(program, ".nbom").has_value());
+	}
+}
