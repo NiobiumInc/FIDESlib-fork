@@ -21,8 +21,21 @@
 
 let
   # begin pinned release
-  version = "unpinned";
-  sources = { };
+  version = "2026.12.05-48d1d35";
+  sources = {
+    "x86_64-linux" = {
+      url = "https://github.com/NiobiumInc/FIDESlib-fork/releases/download/v2026.12.05-48d1d35/fideslib-linux-x86-64-2026-12-05.tar.gz";
+      hash = "sha256-iOCM/wiKdrlH2oZcwoiw/+82zpFaywUQB4UFGkME9Zk=";
+    };
+    "aarch64-linux" = {
+      url = "https://github.com/NiobiumInc/FIDESlib-fork/releases/download/v2026.12.05-48d1d35/fideslib-linux-aarch64-2026-12-05.tar.gz";
+      hash = "sha256-wgpmadB2mJ9MHiniHFrGNmhx+3ZM9/lN3g8hDUHnodM=";
+    };
+    "aarch64-darwin" = {
+      url = "https://github.com/NiobiumInc/FIDESlib-fork/releases/download/v2026.12.05-48d1d35/fideslib-macos-aarch64-2026-12-05.tar.gz";
+      hash = "sha256-z9IrpI3b9WIUdWA2Zsow+o1TfMOSGUgkBTOg81/FOtM=";
+    };
+  };
   # end pinned release
   src =
     sources.${stdenv.hostPlatform.system}
