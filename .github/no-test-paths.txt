@@ -1,7 +1,8 @@
 # Paths whose changes cannot affect a build or a test result. A pull request
 # whose changed files all match these patterns skips the test jobs; any other
 # file runs them. Each workflow also names its own files, which always run it
-# even though they sit under .github/.
+# even though they sit under .github/, and may add a list of its own: the GPU
+# workflow reads .github/gpu-no-test-paths.txt as well.
 #
 # One pattern per line: a pattern ending in /** matches everything under that
 # directory, any other pattern is a shell glob on the whole path (* also
