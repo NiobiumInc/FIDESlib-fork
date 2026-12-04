@@ -712,9 +712,14 @@ std::any HazeEngine::cloneCiphertextBackend(CryptoContextImpl<DCRTPoly>& /*ctx*/
 	clone->slots		 = srcPayload->slots;
 	clone->components.reserve(srcPayload->components.size());
 
-	if (srcPayload->state == Residency::Recorded) {
-		// In-flight value: record per-residue pass-through D2D copies (legal mid-epoch;
-		// epoch.cpp copy_device_to_device). The clone is itself Recorded.
+	// A value the in-flight program reads: one it computes (Recorded), or an input it was given
+	// (Uploaded) before its flush. The clone is a recorded copy of it, not a second input: a
+	// second input under the same tag names one ciphertext twice, which a binding record of the
+	// program's uploads cannot hold.
+	const bool inProgram = srcPayload->state == Residency::Recorded || (srcPayload->state == Residency::Uploaded && !executed_);
+	if (inProgram) {
+		// Per-residue pass-through D2D copies (legal mid-epoch; epoch.cpp copy_device_to_device).
+		// The clone is itself Recorded.
 		const auto base = qPrefix(srcPayload->towers);
 		for (const auto& srcComp : srcPayload->components) {
 			LimbChain comp(srcPayload->towers, polyBytes_);
@@ -723,8 +728,9 @@ std::any HazeEngine::cloneCiphertextBackend(CryptoContextImpl<DCRTPoly>& /*ctx*/
 		}
 		clone->state = Residency::Recorded;
 	} else {
-		// Uploaded/Flushed: shadows hold the bytes — D2H to scratch + H2D into fresh buffers
-		// (no epoch interaction). The clone is a fresh program input.
+		// Flushed, or Uploaded after the flush, when nothing more is recorded: shadows hold the
+		// bytes — D2H to scratch + H2D into fresh buffers (no epoch interaction). The clone is a
+		// fresh program input.
 		auto pull = [&](const LimbChain& chain) {
 			std::vector<std::vector<uint64_t>> rows(srcPayload->towers, std::vector<uint64_t>(ringDim_));
 			for (std::size_t t = 0; t < srcPayload->towers; ++t) {

@@ -307,6 +307,45 @@ FIDES_TEST_IF(OnHaze(), HazeRoles, RolesNameEveryInputAndOmitKeepsConstants) {
 	}
 }
 
+// A copy of a tagged input the program has been given (it is on the device) is a value the program
+// computes, not a second input under the same tag: the roles name each component of the input
+// once, and the copy holds the input's value.
+FIDES_TEST_IF(OnHaze(), HazeRoles, CopyOfAnInputIsNoSecondInput) {
+	RunsDir runs("copy");
+	ScopedEnv env;
+	env.set("FIDESLIB_HAZE_RUNS_DIR", runs.root().string());
+	env.set("FIDESLIB_HAZE_KEEP_RUNS", "1");
+	env.unset("FIDESLIB_HAZE_TRACE_ONLY");
+	env.unset("FIDESLIB_HAZE_PROGRAM_KEY");
+	env.unset("FIDESLIB_HAZE_OMIT_INPUTS");
+	{
+		Context c = MakeContext();
+		// Tagged before it is uploaded, as a ciphertext read from a file is: Encrypt would upload
+		// it untagged.
+		c.cc->SetAutoLoadCiphertexts(false);
+		auto input = c.cc->MakeCKKSPackedPlaintext(kValues);
+		auto ct	   = c.cc->Encrypt(input, c.keys.publicKey);
+		ct->tag	   = "x";
+		c.cc->LoadCiphertext(ct);
+		auto copy = ct->Clone();
+		auto sum  = c.cc->EvalAdd(copy, ct);
+		c.cc->MarkOutput(sum);
+		auto got = DecryptValues(c, sum, kValues.size());
+		for (size_t i = 0; i < kValues.size(); ++i)
+			EXPECT_NEAR(got[i], 2.0 * kValues[i], 1e-3) << "slot " << i;
+
+		const fs::path program = runs.programDir();
+		ASSERT_FALSE(program.empty());
+		const fs::path rolesFile = program / "fideslib.input_roles.json";
+		ASSERT_TRUE(fs::exists(rolesFile));
+		SCOPED_TRACE(Slurp(rolesFile));
+		size_t components = 0;
+		for (const auto& r : InputRoles(rolesFile))
+			components += (r.role == "ciphertext" && r.tag == "x") ? 1 : 0;
+		EXPECT_EQ(components, 2u) << "x's two components, each once";
+	}
+}
+
 // Each output's ciphertext template in the written program carries how it is decoded: the
 // scaling factor, scale degree and slots of the ciphertext it stands for. A sum keeps scale
 // degree 1; a product with a plaintext, not yet rescaled (FIXEDAUTO rescales lazily), has scale
