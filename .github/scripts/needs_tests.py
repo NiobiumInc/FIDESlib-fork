@@ -2,7 +2,8 @@
 """Decides whether a pull request's or a push's changes need a workflow's test jobs.
 
 Reads the changed paths (one per line) and the patterns of paths that cannot
-affect a build or a test result. Prints run=false only when every changed path
+affect a build or a test result, from one or more files: the shared list, then
+any list of the workflow's own. Prints run=false only when every changed path
 matches those patterns and none matches the workflow's own files (--always).
 Anything else, including an empty or oversized list, prints run=true: a skipped
 job counts as passing for a required check, so an unclear case must test.
@@ -38,8 +39,8 @@ def matches(path, pattern):
     return fnmatch.fnmatchcase(path, pattern)
 
 
-def decide(paths, skippable, always, limit=API_FILE_LIMIT):
-    """Returns (run, reason)."""
+def decide(paths, skippable, always, limit=API_FILE_LIMIT, sources=".github/no-test-paths.txt"):
+    """Returns (run, reason). sources names the pattern files in the reason."""
     if not paths:
         return True, "no changed files are listed"
     if len(paths) >= limit:
@@ -50,13 +51,14 @@ def decide(paths, skippable, always, limit=API_FILE_LIMIT):
     for path in paths:
         if not any(matches(path, p) for p in skippable):
             return True, f"`{path}` can affect a build or a test result"
-    return False, f"every changed file ({len(paths)}) is in .github/no-test-paths.txt"
+    return False, f"every changed file ({len(paths)}) is in {sources}"
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("changed", help="file with the changed paths, one per line")
-    parser.add_argument("skippable", help="file with the patterns that need no tests")
+    parser.add_argument("skippable", nargs="+",
+                        help="files with the patterns that need no tests")
     parser.add_argument("--always", nargs="*", default=[],
                         help="patterns of this workflow's own files, which always need tests")
     parser.add_argument("--file-limit", type=int, default=API_FILE_LIMIT,
@@ -65,7 +67,8 @@ def main():
 
     with open(args.changed) as f:
         paths = sorted({line.strip() for line in f if line.strip()})
-    run, reason = decide(paths, read_lines(args.skippable), args.always, args.file_limit)
+    skippable = [p for path in args.skippable for p in read_lines(path)]
+    run, reason = decide(paths, skippable, args.always, args.file_limit, " and ".join(args.skippable))
 
     decision = "true" if run else "false"
     summary = f"### Test selection\n\n| Item | Value |\n|---|---|\n| Decision | {'Tests executed' if run else 'Tests not executed'} |\n| Reason | {reason} |\n"

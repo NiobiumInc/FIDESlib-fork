@@ -90,9 +90,10 @@ jobs:
               printf '### Test selection\n\n| Item | Value |\n|---|---|\n| Decision | Tests executed |\n| Reason | %s event |\n' "$EVENT" >> "$GITHUB_STEP_SUMMARY"
               exit 0 ;;
           esac
-          python3 .github/scripts/needs_tests.py changed.txt .github/no-test-paths.txt --file-limit "$limit" \
+          python3 .github/scripts/needs_tests.py changed.txt .github/no-test-paths.txt .github/gpu-no-test-paths.txt --file-limit "$limit" \
             --always '.github/workflows/gpu-tests.yml' '.github/gpu-tests/**' \
-              '.github/scripts/gpu_suite.py' '.github/scripts/needs_tests.py' '.github/no-test-paths.txt'
+              '.github/scripts/gpu_suite.py' '.github/scripts/needs_tests.py' '.github/no-test-paths.txt' \
+              '.github/gpu-no-test-paths.txt'
 
   gpu:
     name: GPU test suite (RTX PRO 6000)
