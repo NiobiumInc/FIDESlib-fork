@@ -678,6 +678,23 @@ class HazeEngine : public Engine {
 	std::vector<OutputRole> outputRoles_;
 	/// @brief Record the role of the input `chain` was just uploaded as (its haze input name).
 	void noteInput(const hazebk::LimbChain& chain, InputRole role);
+	/// @brief An input's binding label, given to haze at the flush (labelInputsAndOutputs): the
+	/// group's first residue, the group's name when noted (a group no longer live under it is not
+	/// labelled), the label and the big polynomial.
+	struct PendingLabel {
+		void* ptr = nullptr;
+		std::string group, label;
+		uint32_t bigPoly = 0;
+	};
+	std::vector<PendingLabel> inputLabels_;
+	/// @brief Inputs and outputs that stay as recorded (no shared label), and inputs a client
+	/// supplies that no label can name (a ciphertext without a tag, a tag no label can carry),
+	/// which leave the whole program unlabelled. Each with why.
+	std::vector<std::string> unlabelled_, unnamedInputs_;
+	/// @brief Give haze the binding label of every noted input and declared output, so that the
+	/// written program carries a binding record and output metadata; none when an input has no
+	/// name to bind by. Lists what stays as recorded.
+	void labelInputsAndOutputs();
 	/// @brief Write fideslib.input_roles.json; with FIDESLIB_HAZE_OMIT_INPUTS (a comma list of
 	/// roles, e.g. "key"), empty the recorded words of those inputs and mark them omitted: the
 	/// runtime supplies them (keys it holds resident), and the program keeps only their slots.

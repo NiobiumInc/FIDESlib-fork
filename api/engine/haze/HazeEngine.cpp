@@ -24,7 +24,9 @@
 #include <cstdio>
 #include <algorithm>
 #include <fstream>
+#include <iostream>
 #include <string>
+#include <string_view>
 #include <unistd.h>
 #include <utility>
 #include <vector>
@@ -102,6 +104,53 @@ Ciphertext<DCRTPoly> wrapDeviceResult(CryptoContextImpl<DCRTPoly>& ctx, const Ci
 	res->need_lazy_copy		 = true;
 	res->device				 = std::make_any<std::shared_ptr<HazePayload>>(std::move(payload));
 	return res;
+}
+
+constexpr std::string_view kAutoPrefix = "auto:"; // a rotation key's id: auto:<galois element>
+
+/// @brief Whether `label` can name an object in a binding record: 1 to 255 bytes of [A-Za-z0-9_.:-].
+bool isLabelText(std::string_view label) {
+	return !label.empty() && label.size() <= 255 && std::ranges::all_of(label, [](char ch) {
+		return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '.' || ch == ':' || ch == '-';
+	});
+}
+
+/// @brief An input role's binding label and big polynomial (BINDING_RECORD.md's object layout: a
+/// key's digit j has its b at 2j and its a at 2j + 1, a ciphertext's component c is c), or why it
+/// stays as recorded. `unnamed` marks an input a client supplies that no label can name: then no
+/// input or output of the program is labelled, as an upload would leave it at its recorded value.
+struct RoleLabel {
+	std::string label, why;
+	uint32_t bigPoly = 0;
+	bool unnamed	 = false;
+};
+
+RoleLabel inputLabel(const std::string& role, const std::string& id, const std::string& tag, size_t component, size_t digit) {
+	if (role == "key") {
+		// component 0 is a, any other b (writeInputRoles)
+		const auto bigPoly = static_cast<uint32_t>(2 * digit + (component == 0 ? 1 : 0));
+		if (id == "relin") {
+			return { "key:relin", "", bigPoly };
+		}
+		if (id.starts_with(kAutoPrefix)) {
+			return { "key:galois:" + id.substr(kAutoPrefix.size()), "", bigPoly };
+		}
+		return { "", "key " + id + " has no shared label", 0 };
+	}
+	if (role == "ciphertext" || role == "plaintext") {
+		if (tag.empty()) {
+			if (role == "plaintext") {
+				return { "", "a plaintext without a tag is a constant of the program", 0 };
+			}
+			return { "", "a ciphertext input without a tag has no name to bind by", 0, true };
+		}
+		std::string label = "input:" + tag;
+		if (!isLabelText(label)) {
+			return { "", "its tag \"" + tag + "\" cannot be a binding label (1 to 255 bytes of [A-Za-z0-9_.:-])", 0, true };
+		}
+		return { std::move(label), "", static_cast<uint32_t>(component) };
+	}
+	return { "", role + " is not bound by label", 0 };
 }
 
 } // namespace
@@ -321,6 +370,9 @@ void HazeEngine::teardown() {
 	}
 	outputs_.clear();
 	inputRoles_.clear();
+	inputLabels_.clear();
+	unlabelled_.clear();
+	unnamedInputs_.clear();
 	// Drop uploaded key chains before the device reset frees their meaning; the host limbs
 	// are re-extracted by the next loadContext.
 	relinKey_	  = KsKey{};
@@ -574,8 +626,13 @@ void HazeEngine::materialize() {
 			char name[256];
 			hazeCheck(hazeOutputGroupName(payload->components[c][0], name, sizeof name), "hazeOutputGroupName");
 			outputRoles_.push_back(OutputRole{ name, o < outputTags_.size() ? outputTags_[o] : std::string(), c, payload->towers });
+			const std::string label = "output:" + outputRoles_.back().tag;
+			if (unnamedInputs_.empty() && !outputRoles_.back().tag.empty() && isLabelText(label)) {
+				hazeCheck(hazeLabelOutput(payload->components[c][0], label.c_str(), static_cast<uint32_t>(c)), "hazeLabelOutput");
+			}
 		}
 	}
+	labelInputsAndOutputs();
 	if (traceOnly_) {
 		hazeCheck(hazeWriteProgram(), "hazeWriteProgram"); // the program, no replay
 	} else {
@@ -1700,7 +1757,41 @@ void HazeEngine::noteInput(const LimbChain& chain, InputRole role) {
 	}
 	hazeCheck(err, "hazeInputGroupName");
 	role.name = name;
+	const RoleLabel l = inputLabel(role.role, role.id, role.tag, role.component, role.digit);
+	if (!l.label.empty()) {
+		inputLabels_.push_back(PendingLabel{ chain[0], role.name, l.label, l.bigPoly });
+	} else if (l.unnamed) {
+		unnamedInputs_.push_back(role.name + ": " + l.why);
+	} else {
+		unlabelled_.push_back(role.name + ": " + l.why);
+	}
 	inputRoles_.push_back(std::move(role));
+}
+
+void HazeEngine::labelInputsAndOutputs() {
+	if (!unnamedInputs_.empty()) {
+		std::cerr << "haze backend: input " << unnamedInputs_.front()
+				  << "; the program is written without binding labels and takes no uploads\n";
+		return;
+	}
+	for (const PendingLabel& p : inputLabels_) {
+		// Only the group noted: a freed or re-uploaded group's address may name another one now.
+		char name[256];
+		if (hazeInputGroupName(p.ptr, name, sizeof name) != HAZE_SUCCESS || p.group != name) {
+			continue;
+		}
+		hazeCheck(hazeLabelInput(p.ptr, p.label.c_str(), p.bigPoly), "hazeLabelInput");
+	}
+	for (const OutputRole& r : outputRoles_) {
+		if (r.tag.empty()) {
+			unlabelled_.push_back(r.name + ": an output without a tag");
+		} else if (!isLabelText("output:" + r.tag)) {
+			unlabelled_.push_back(r.name + ": its tag \"" + r.tag + "\" cannot be a binding label");
+		}
+	}
+	for (const std::string& line : unlabelled_) {
+		std::cerr << "haze backend: left as recorded: " << line << "\n";
+	}
 }
 
 namespace {
