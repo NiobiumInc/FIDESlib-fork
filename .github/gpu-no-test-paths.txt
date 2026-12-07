@@ -1,0 +1,10 @@
+# Paths whose changes cannot affect the GPU suite, on top of
+# .github/no-test-paths.txt. The GPU build leaves haze off (FIDESLIB_ENABLE_HAZE),
+# so it neither builds the haze submodule nor compiles the haze backend's .cpp
+# files (CMakeLists.txt removes them). The CPU workflow still tests both.
+#
+# The backend's headers are not listed: api/engine/Backend.cpp and the tests
+# include HazeEngine.hpp in every build. Same syntax as .github/no-test-paths.txt.
+
+api/engine/haze/*.cpp
+deps/niobium-haze
