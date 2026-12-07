@@ -370,7 +370,6 @@ void HazeEngine::teardown() {
 	}
 	outputs_.clear();
 	inputRoles_.clear();
-	inputLabels_.clear();
 	unlabelled_.clear();
 	unnamedInputs_.clear();
 	// Drop uploaded key chains before the device reset frees their meaning; the host limbs
@@ -1759,7 +1758,12 @@ void HazeEngine::noteInput(const LimbChain& chain, InputRole role) {
 	role.name = name;
 	const RoleLabel l = inputLabel(role.role, role.id, role.tag, role.component, role.digit);
 	if (!l.label.empty()) {
-		inputLabels_.push_back(PendingLabel{ chain[0], role.name, l.label, l.bigPoly });
+		// Now, while chain[0] still names this upload: a later free or upload at its addresses
+		// would leave haze no way to name it, though the program reads it all epoch. Nothing is
+		// recorded after the flush, so an upload then takes no label.
+		if (!executed_) {
+			hazeCheck(hazeLabelInput(chain[0], l.label.c_str(), l.bigPoly), "hazeLabelInput");
+		}
 	} else if (l.unnamed) {
 		unnamedInputs_.push_back(role.name + ": " + l.why);
 	} else {
@@ -1772,15 +1776,9 @@ void HazeEngine::labelInputsAndOutputs() {
 	if (!unnamedInputs_.empty()) {
 		std::cerr << "haze backend: input " << unnamedInputs_.front()
 				  << "; the program is written without binding labels and takes no uploads\n";
+		// The inputs noted before it were labelled as they came: none of them may stay.
+		hazeCheck(hazeDropLabels(), "hazeDropLabels");
 		return;
-	}
-	for (const PendingLabel& p : inputLabels_) {
-		// Only the group noted: a freed or re-uploaded group's address may name another one now.
-		char name[256];
-		if (hazeInputGroupName(p.ptr, name, sizeof name) != HAZE_SUCCESS || p.group != name) {
-			continue;
-		}
-		hazeCheck(hazeLabelInput(p.ptr, p.label.c_str(), p.bigPoly), "hazeLabelInput");
 	}
 	for (const OutputRole& r : outputRoles_) {
 		if (r.tag.empty()) {
