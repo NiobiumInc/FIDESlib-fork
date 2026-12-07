@@ -16,6 +16,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace fideslib {
@@ -681,9 +682,11 @@ class HazeEngine : public Engine {
 	/// label once the upload is freed, which can happen before the flush.
 	void noteInput(const hazebk::LimbChain& chain, InputRole role);
 	/// @brief Inputs and outputs that stay as recorded (no shared label), and inputs a client
-	/// supplies that no label can name (a ciphertext without a tag, a tag no label can carry),
-	/// which leave the whole program unlabelled. Each with why.
+	/// supplies that no label can name (a ciphertext without a tag, a tag no label can carry, a
+	/// label an earlier upload took), which leave the whole program unlabelled. Each with why.
 	std::vector<std::string> unlabelled_, unnamedInputs_;
+	/// @brief The upload (its haze input name) each label went to, by label and big polynomial.
+	std::map<std::pair<std::string, uint32_t>, std::string> labelled_;
 	/// @brief Before the flush: when an input has no name to bind by, drop every label haze holds
 	/// (the inputs were labelled as they were noted), so the program is written without a binding
 	/// record; otherwise list what stays as recorded. The outputs are labelled by the caller, and

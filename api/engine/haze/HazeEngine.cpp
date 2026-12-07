@@ -372,6 +372,7 @@ void HazeEngine::teardown() {
 	inputRoles_.clear();
 	unlabelled_.clear();
 	unnamedInputs_.clear();
+	labelled_.clear();
 	// Drop uploaded key chains before the device reset frees their meaning; the host limbs
 	// are re-extracted by the next loadContext.
 	relinKey_	  = KsKey{};
@@ -1762,7 +1763,15 @@ void HazeEngine::noteInput(const LimbChain& chain, InputRole role) {
 		// would leave haze no way to name it, though the program reads it all epoch. Nothing is
 		// recorded after the flush, so an upload then takes no label.
 		if (!executed_) {
-			hazeCheck(hazeLabelInput(chain[0], l.label.c_str(), l.bigPoly), "hazeLabelInput");
+			// A second upload under a label another upload took (an input freed and uploaded again
+			// under its tag) is a second object the program reads, and a binding record names each
+			// object once: no label can bind both, so the program takes none.
+			const auto [owner, first] = labelled_.try_emplace({ l.label, l.bigPoly }, role.name);
+			if (first || owner->second == role.name) {
+				hazeCheck(hazeLabelInput(chain[0], l.label.c_str(), l.bigPoly), "hazeLabelInput");
+			} else {
+				unnamedInputs_.push_back(role.name + ": its label " + l.label + " names an earlier upload too");
+			}
 		}
 	} else if (l.unnamed) {
 		unnamedInputs_.push_back(role.name + ": " + l.why);

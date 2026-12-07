@@ -567,3 +567,41 @@ FIDES_TEST_IF(OnHaze(), HazeRoles, UnnamedInputAfterALabelledOneLeavesNoBindingR
 		EXPECT_FALSE(Written(program, ".nbom").has_value());
 	}
 }
+
+// A tagged input freed and uploaded again under the same tag, as one read from its file a second
+// time is, is two trace inputs the program reads, and a binding record names each object once: no
+// label can bind both. The program is written without binding labels, so with neither file, and
+// runs all the same.
+FIDES_TEST_IF(OnHaze(), HazeRoles, InputUploadedAgainUnderItsTagLeavesNoBindingRecord) {
+	RunsDir runs("labels-uploaded-again");
+	ScopedEnv env;
+	env.set("FIDESLIB_HAZE_RUNS_DIR", runs.root().string());
+	env.set("FIDESLIB_HAZE_KEEP_RUNS", "1");
+	env.unset("FIDESLIB_HAZE_TRACE_ONLY");
+	env.unset("FIDESLIB_HAZE_PROGRAM_KEY");
+	env.unset("FIDESLIB_HAZE_OMIT_INPUTS");
+	{
+		Context c = MakeContext();
+		c.cc->SetAutoLoadCiphertexts(false);
+		auto input = c.cc->MakeCKKSPackedPlaintext(kValues);
+		auto first = c.cc->Encrypt(input, c.keys.publicKey);
+		first->tag = "x";
+		c.cc->LoadCiphertext(first);
+		auto square = c.cc->EvalMult(first, first);
+		first.reset(); // frees the first upload
+		auto again = c.cc->Encrypt(input, c.keys.publicKey);
+		again->tag = "x";
+		c.cc->LoadCiphertext(again);
+		auto sum = c.cc->EvalAdd(square, again);
+		sum->tag = "y";
+		c.cc->MarkOutput(sum);
+		auto got = DecryptValues(c, sum, kValues.size());
+		for (size_t i = 0; i < kValues.size(); ++i)
+			EXPECT_NEAR(got[i], kValues[i] * kValues[i] + kValues[i], 1e-2) << "slot " << i;
+
+		const fs::path program = runs.programDir();
+		ASSERT_FALSE(program.empty());
+		EXPECT_FALSE(Written(program, ".nbbr").has_value());
+		EXPECT_FALSE(Written(program, ".nbom").has_value());
+	}
+}
