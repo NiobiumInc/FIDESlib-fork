@@ -205,7 +205,7 @@ jobs:
           state=$(git submodule status --recursive)
           [ -n "$state" ] || { echo "::error::no submodule state to key the dependency cache on"; exit 1; }
           src=$(printf '%s\n' "$state" | sed 's/^[ +-]//' | awk '{print $1, $2}' | sha256sum | cut -c1-16)
-          echo "deps=release-deps-manylinux-$src-${{ hashFiles('deps/build.sh', 'deps/*.patch', 'packaging/build-release.sh') }}" >> "$GITHUB_OUTPUT"
+          echo "deps=release-deps-manylinux-$src-${{ hashFiles('deps/build.sh', 'deps/*.patch', 'packaging/build-release.sh', 'packaging/openfhe-common.sh') }}" >> "$GITHUB_OUTPUT"
 
       - name: Restore the dependency builds
         id: deps

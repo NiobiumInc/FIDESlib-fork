@@ -19,7 +19,7 @@ fideslib-<platform>-<arch>-<version>/
                         (macOS: libfideslib.1.0.dylib, libhaze.dylib, libomp.dylib)
   lib/cmake/fideslib/   the CMake package
   share/fideslib/examples/smoke/
-  VERSION  LICENSE.txt  README.md
+  VERSION  LICENSE.txt  LICENSE-OpenFHE.txt  README.md
 ```
 
 ## Usage
@@ -138,10 +138,10 @@ process (`OMP: Error #15`), so a consumer that uses OpenMP itself must link the 
 | libstdc++ floor | `GLIBCXX_3.4.29` |
 | macOS floor | 15.4 (`minos` of every library, release builds) |
 | CPU baseline | generic; `-march=native` is explicitly disabled |
-| OpenFHE | `fideslib-ref-v1.5.1.6` plus `fideslib-ref-1.5.1.7.patch`, `WITH_REDUCED_NOISE=ON` |
+| OpenFHE | `fideslib-ref-v1.5.1.6` plus `fideslib-ref-1.5.1.8.patch`, `WITH_REDUCED_NOISE=ON` |
 
 The OpenFHE inside this package is **not** stock: it carries
-`deps/fideslib-ref-1.5.1.7.patch` and is built `WITH_REDUCED_NOISE=ON`, which the haze
+`deps/fideslib-ref-1.5.1.8.patch` and is built `WITH_REDUCED_NOISE=ON`, which the haze
 backend needs for bit-exact parity. A distro OpenFHE cannot be substituted.
 
 `packaging/verify-artifact.sh` checks each of these against the built artifact rather
@@ -233,6 +233,48 @@ Two consequences worth knowing:
   hermetic environment (a nix shell, say) point `LD_LIBRARY_PATH` at a directory holding
   just that one library.
 
+## The browser-client packages
+
+`packaging/build-wasm.sh` builds a third kind of artifact,
+`fideslib-client-<wasm32|wasm64>-<YYYY-MM-DD>.tar.gz`: OpenFHE compiled to WebAssembly
+with Emscripten, for the client half of an application (key generation, encryption and
+decryption in a browser). It holds OpenFHE only, from the same source, patch and options
+as the packages above (`packaging/openfhe-common.sh`), so the keys and ciphertexts a
+browser makes are ones a FIDESlib server reads. The README it ships
+(`packaging/README-wasm.md`) and its `BUILDINFO` tell a consumer how to compile against it.
+
+The build needs:
+
+- Emscripten on `PATH`. Release CI pins 7.0.2 in `release.yml`, and `BUILDINFO` records
+  the version a package was built with.
+- `deps/openfhe-src` checked out at its pinned commit. Like `build-release.sh`, the
+  script resets that checkout and applies the patch in place, so local edits there are
+  lost.
+- A writable `BUILD_ROOT` for the build trees. The default suits build hosts and is not
+  writable on most laptops, so point it at a scratch directory. The tarball goes to
+  `OUT_DIR`, by default `packaging/dist`.
+
+```sh
+git submodule update --init deps/openfhe-src
+```
+
+```sh
+BUILD_ROOT=/path/to/scratch packaging/build-wasm.sh                   # wasm32
+BUILD_ROOT=/path/to/scratch WASM_ARCH=wasm64 packaging/build-wasm.sh  # wasm64 (Memory64)
+```
+
+`packaging/test-wasm-package.sh` proves a package against a FIDESlib package for the
+machine it runs on: keys and ciphertexts cross both ways, and the browser, native
+OpenFHE and the FIDESlib server compute byte-identical results. It needs `em++` and a
+C++20 compiler on `PATH`, and Node.js 24 or newer for wasm64. `NODE` picks the Node.js;
+emsdk installs its own as `EMSDK_NODE` but leaves any other `node` first on `PATH`.
+
+```sh
+NODE="$EMSDK_NODE" packaging/test-wasm-package.sh \
+    packaging/dist/fideslib-client-wasm32-<YYYY-MM-DD>.tar.gz \
+    packaging/dist/fideslib-linux-x86-64-<YYYY-MM-DD>.tar.gz
+```
+
 ## Testing a package
 
 `packaging/test-package.sh` unpacks a tarball somewhere unrelated to the source tree,
@@ -267,6 +309,12 @@ default the run is scrubbed with `env -i`; pass `SCRUB=0` to keep your environme
 never checked out the source — the actual proof of self-containment. The consume
 matrix deliberately includes AlmaLinux 8 (glibc 2.28) and Ubuntu 22.04 to confirm the
 floor holds *below* the image that built the artifact.
+
+It also builds the `wasm32` and `wasm64` browser-client packages and runs
+`test-wasm-package.sh` for each against the `linux-x86-64` package. That runner gets
+only the tarballs and the test script, installs the Emscripten version the package's
+`BUILDINFO` names, and runs the client under emsdk's own Node.js. A release publishes
+the browser-client packages with the others.
 
 GitHub-hosted runners have no accelerator, so the FPGA leg is not covered there; run
 `test-package.sh` with `FIDESLIB_FPGA_TARGET` on an FPGA host for that.
