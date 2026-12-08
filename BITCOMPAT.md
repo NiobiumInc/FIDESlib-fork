@@ -12,8 +12,9 @@ countermeasure), so decrypted values are compared within precision (`ASSERT_ERRO
 
 1. **OpenFHE dev branch** — algorithmic changes with standalone value (formulation unification,
    optimizations that also help the CPU).
-2. **`deps/fideslib-ref-1.5.1.7.patch`** — kept minimal; visibility/build-config shims plus the
-   level-saving StC-first bootstrap (applies on tag `fideslib-ref-v1.5.1.6`). Temporary home for
+2. **`deps/fideslib-ref-1.5.1.8.patch`** — kept minimal; visibility/build-config shims, the
+   level-saving StC-first bootstrap, and serialization-version registrations moved into headers
+   so static links record them (applies on tag `fideslib-ref-v1.5.1.6`). Temporary home for
    changes queued for upstream.
 3. **FIDESlib** — GPU-side fixes and anything that is a FIDESlib bug.
 
@@ -457,7 +458,7 @@ raise as a multiply by 2^(folded - applied); one raised above the folded factor 
 `EvalBootstrapPrecompute` folds it again. Both device engines read that pair from `FHECKKSRNS::GetStCFirstCorrection`
 (`src/CKKS/StCFirstSaveLevel.hpp`) and compare scaling factors with the oracle's `STC_FIRST_SCALING_FACTOR_TOLERANCE`,
 so they refuse where the oracle refuses. The flag is serialized; archives written before it load as off
-(`test/data/precom-switch-off-ae9797f4.bin`). The oracle side is `deps/fideslib-ref-1.5.1.7.patch`.
+(`test/data/precom-switch-off-ae9797f4.bin`). The oracle side is `deps/fideslib-ref-1.5.1.8.patch`.
 
 Tests: `SaveLevel/*` and `LargeSaveLevel/*` (`ApiParityExactBootstrapTest.EvalBootstrap`), the saved-level twin of every
 StC-first shape in `Shapes` and `Large`, and `ApiParitySaveLevel*` (`test/ApiParitySaveLevelTest.cpp`: the correction
@@ -949,7 +950,7 @@ parity fixtures' scope, which target FIXEDAUTO.
 ## Plan forward
 
 **P1 — Land the current state.** *(ongoing)* The `OpenFHECompatTests` branch carries the work
-in per-milestone commits (FIDESlib fixes, `deps/fideslib-ref-1.5.1.7.patch` + `build.sh` bumps,
+in per-milestone commits (FIDESlib fixes, `deps/fideslib-ref-1.5.1.8.patch` + `build.sh` bumps,
 `test/OpenFheCompatTests.cu`, and this document); the upstream side is tagged
 `fideslib-ref-v1.5.1.2`–`v1.5.1.6`. The green suite is the regression wall for everything below.
 

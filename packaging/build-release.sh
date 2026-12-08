@@ -120,12 +120,11 @@ else
     HAZE_LINKER_FLAGS=""
 fi
 
-# -DWITH_NATIVEOPT=OFF is mandatory: OpenFHE defaults it ON, which bakes -march=native
-# in and pins the artifact to this machine's CPU.
-OFHE_COMMON="-DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED=OFF -DBUILD_STATIC=ON
-             -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DWITH_NATIVEOPT=OFF
-             -DWITH_REDUCED_NOISE=ON -DBUILD_EXAMPLES=OFF -DBUILD_UNITTESTS=OFF
-             -DBUILD_BENCHMARKS=OFF -DBUILD_EXTRAS=OFF"
+# The OpenFHE patch and options live in openfhe-common.sh, shared with build-wasm.sh so
+# the browser-client package runs the same OpenFHE as this one. -DWITH_NATIVEOPT=OFF
+# (set there) is mandatory: otherwise -march=native pins the artifact to this machine's CPU.
+. "$REPO/packaging/openfhe-common.sh"
+OFHE_COMMON="$OFHE_BUILD $OFHE_COMPUTE -DCMAKE_POSITION_INDEPENDENT_CODE=ON"
 
 echo "==> FIDESlib release $VERSION ($TRIPLE), $(${CXX:-c++} --version | head -1)"
 mkdir -p "$BUILD_ROOT" "$OUT_DIR"
@@ -136,14 +135,10 @@ if [ "${DEPS_CACHED:-0}" = 1 ]; then
         || { echo "DEPS_CACHED=1 but a cached build tree is missing under $BUILD_ROOT" >&2; exit 1; }
 else
     # ---- 1. OpenFHE oracle (patched; WITH_REDUCED_NOISE is required for haze parity) --
-    # deps/build.sh (the normal dev-build path) applies deps/fideslib-ref-1.5.1.7.patch
-    # before building deps/openfhe-src. FIDESlib's api/*.cpp and CUDA sources reach into
-    # OpenFHE internals (m_FHE, m_bootPrecomMap, K_SPARSE, ...) that are protected/private
-    # upstream and call an EvalBootstrapSetup overload the patch adds; without it, this
-    # step compiles but step 4 fails.
+    # Without $OFHE_PATCH (see openfhe-common.sh) this step compiles but step 4 fails.
     echo "==> [1/5] OpenFHE"
     git -C "$OFHE_SRC" checkout -- .
-    git -C "$OFHE_SRC" apply "$REPO/deps/fideslib-ref-1.5.1.7.patch"
+    git -C "$OFHE_SRC" apply "$OFHE_PATCH"
     cmake -S "$OFHE_SRC" -B "$BUILD_ROOT/openfhe" $OFHE_COMMON \
           -DCMAKE_INSTALL_PREFIX="$OFHE_INS" -DWITH_OPENMP=ON \
           -DCMAKE_CXX_FLAGS="$PREFIX_MAP" >/dev/null
@@ -291,6 +286,9 @@ cp -a "$REPO/packaging/smoke" "$STAGE/share/fideslib/examples/smoke" 2>/dev/null
     cp -a "$REPO/packaging/smoke" "$STAGE/share/fideslib/examples/smoke"
 }
 cp "$REPO/LICENSE.txt" "$STAGE/" 2>/dev/null || true
+# OpenFHE is linked into libfideslib and its headers ship, and its BSD 2-Clause license
+# asks that binary redistributions carry its notice. The browser-client package does too.
+cp "$OFHE_SRC/LICENSE" "$STAGE/LICENSE-OpenFHE.txt"
 cp "$REPO/packaging/README.md" "$STAGE/" 2>/dev/null || true
 printf '%s\n' "$VERSION" > "$STAGE/VERSION"
 
