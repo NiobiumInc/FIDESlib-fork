@@ -74,9 +74,11 @@ dots (`2026.12.08`).
    ciphertexts as bytes to send), with the parameters the package is tested with. It is
    a command-line program, so it has no bindings.
 
-4. Compile it. The flags before `-lembind`, and the three libraries, are the ones the
-   package is tested with (`BUILDINFO` lists them as `consumer_cxxflags`,
-   `consumer_ldflags` and `consumer_libs`). Keep `-fexceptions` on both the compile and
+4. Compile it. The include directories, the flags before `-lembind` and the three
+   libraries are the ones the package is tested with. `BUILDINFO` lists them as
+   `consumer_includes`, `consumer_cxxflags`, `consumer_ldflags` and `consumer_libs`, with
+   directories and libraries relative to the package, so a build system can read them
+   there instead of relying on this layout. Keep `-fexceptions` on both the compile and
    the link: OpenFHE reports errors by throwing, and without it an error aborts the
    module instead of reaching your `catch`. The flags from `-lembind` on make an ES
    module for a web page or worker, `my_client.js` plus `my_client.wasm`.
@@ -164,6 +166,7 @@ fideslib-client-<wasm32|wasm64>-<YYYY-MM-DD>/
   lib/                libOPENFHEcore_static.a, libOPENFHEpke_static.a, libOPENFHEbinfhe_static.a
   share/fideslib-client/examples/parity/
                       client.cpp (OpenFHE-only client), server.cpp (its FIDESlib server)
-  BUILDINFO           OpenFHE commit and patch, Emscripten version, required flags
+  BUILDINFO           OpenFHE commit and patch, Emscripten version, and the include
+                      directories, flags and libraries to build with
   VERSION  LICENSE.txt  LICENSE-OpenFHE.txt  README.md
 ```

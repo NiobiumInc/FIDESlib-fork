@@ -54,12 +54,14 @@ echo "== Node.js:        $("$NODE" --version) ($(command -v "$NODE"))"
 # ---- build ----------------------------------------------------------------------------
 mkdir -p "$WORK/build"
 echo "== building (logs in $WORK/build)"
+# The WebAssembly client takes every input from BUILDINFO, as a consumer's build would, so
+# this run also proves BUILDINFO. Include directories and libraries are package-relative.
+[ -n "$(info consumer_includes)" ] || { echo "$CPKG/BUILDINFO has no consumer_includes line" >&2; exit 2; }
+WASM_INCLUDES=(); for d in $(info consumer_includes); do WASM_INCLUDES+=(-I"$CPKG/$d"); done
+WASM_LIBS=(); for l in $(info consumer_libs); do WASM_LIBS+=("$CPKG/$l"); done
 # shellcheck disable=SC2046 # the recorded flags are word lists
-em++ -std=c++17 -O2 $(info consumer_cxxflags) \
-    -I"$CPKG/include/openfhe" -I"$CPKG/include/openfhe/core" -I"$CPKG/include/openfhe/pke" \
-    -I"$CPKG/include/openfhe/binfhe" "$SRC/client.cpp" \
-    $(info consumer_libs | sed "s|lib/|$CPKG/lib/|g") \
-    $(info consumer_ldflags) -sNODERAWFS=1 -sEXIT_RUNTIME=1 -sSTACK_SIZE=8MB \
+em++ -std=c++17 -O2 $(info consumer_cxxflags) "${WASM_INCLUDES[@]}" "$SRC/client.cpp" \
+    "${WASM_LIBS[@]}" $(info consumer_ldflags) -sNODERAWFS=1 -sEXIT_RUNTIME=1 -sSTACK_SIZE=8MB \
     -o "$WORK/build/client.js" >"$WORK/build/wasm.log" 2>&1 \
     || { echo "wasm build failed:" >&2; tail -30 "$WORK/build/wasm.log" >&2; exit 1; }
 INCLUDES=(-I"$NPKG/include/fideslib" -I"$NPKG/include")

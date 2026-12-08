@@ -46,6 +46,10 @@ CONSUMER_LDFLAGS="-fexceptions $ARCH_FLAGS -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEM
 # headers (upstream registers some in .cpp files a static link drops, so the module wrote
 # version 0 where a native server writes 1). test-wasm-package.sh links exactly this.
 CONSUMER_LIBS="lib/libOPENFHEpke_static.a lib/libOPENFHEbinfhe_static.a lib/libOPENFHEcore_static.a"
+# OpenFHE's headers name one another by paths below core, pke and binfhe (cryptocontext.h
+# pulls in binfhe), and cereal's below include/openfhe. Relative to the package, like
+# consumer_libs, so a build system can take every input from BUILDINFO, not the layout.
+CONSUMER_INCLUDES="include/openfhe include/openfhe/core include/openfhe/pke include/openfhe/binfhe"
 
 command -v emcmake >/dev/null && command -v em++ >/dev/null \
     || { echo "Emscripten not found: activate emsdk (source emsdk_env.sh) or brew install emscripten" >&2; exit 1; }
@@ -124,6 +128,7 @@ openfhe_options    $(echo $OFHE_COMPUTE)
 nativeint          $NATIVEINT
 reduced_noise      ON
 exceptions         javascript (-fexceptions)
+consumer_includes  $CONSUMER_INCLUDES
 consumer_cxxflags  $(echo $CONSUMER_CXXFLAGS)
 consumer_ldflags   $(echo $CONSUMER_LDFLAGS)
 consumer_libs      $CONSUMER_LIBS
@@ -131,6 +136,10 @@ EOF
 
 # ---- 3. package and check -----------------------------------------------------------
 echo "==> [3/3] package"
+# Every path BUILDINFO gives a consumer must be in the package.
+for p in $CONSUMER_INCLUDES $CONSUMER_LIBS; do
+    [ -e "$STAGE/$p" ] || { echo "BUILDINFO names $p, which the package lacks" >&2; exit 1; }
+done
 # Nothing in the package may name the build host's paths.
 if grep -rlaF -e "$REPO" -e "$BUILD_ROOT" "$STAGE" >/dev/null 2>&1; then
     echo "build-host paths found in:" >&2
