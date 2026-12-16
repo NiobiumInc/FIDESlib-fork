@@ -3,6 +3,8 @@
 // roles file it writes beside every program (fideslib.input_roles.json), with
 // FIDESLIB_HAZE_OMIT_INPUTS, and the decode metadata each output's ciphertext template carries. Each test sets its own environment, records one small program
 // in a fresh runs directory and reads what the engine left there. haze only: on any other backend nothing is recorded.
+// Also the input scope the engine records its own deployment state with (keys and bootstrap plaintexts fixed, the
+// caller's plaintexts as the caller set) and that it puts back the scope it found.
 //
 #include <gtest/gtest.h>
 
@@ -13,12 +15,17 @@
 #include <key/key-ser.h>
 #include <scheme/ckksrns/ckksrns-ser.h>
 
+#include <haze/haze.h>
+#include <haze/haze_types.h>
+
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <unistd.h>
@@ -109,7 +116,8 @@ std::string Slurp(const fs::path& p) {
 // One entry of the roles file's "inputs" array: the writer puts each on its own line.
 struct RoleLine {
 	std::string name, role, tag;
-	bool omitted = false;
+	bool omitted  = false;
+	bool extended = false; // a plaintext over the extended Q_l||P basis (the bootstrap's linear transforms)
 };
 
 std::string Field(const std::string& line, const std::string& key) {
@@ -155,7 +163,8 @@ std::vector<RoleLine> InputRoles(const fs::path& rolesFile) {
 		if (inInputs && line.find(']') == line.find_first_not_of(' ') && line.find("{\"name\"") == std::string::npos)
 			break; // end of the inputs array
 		if (inInputs && line.find("{\"name\"") != std::string::npos)
-			roles.push_back({ Field(line, "name"), Field(line, "role"), Field(line, "tag"), line.find("\"omitted\": true") != std::string::npos });
+			roles.push_back({ Field(line, "name"), Field(line, "role"), Field(line, "tag"), line.find("\"omitted\": true") != std::string::npos,
+			  line.find("\"extended\": true") != std::string::npos });
 	}
 	return roles;
 }
@@ -177,7 +186,7 @@ struct Context {
 	KeyPair<DCRTPoly> keys;
 };
 
-Context MakeContext() {
+Context MakeContext(const std::vector<int32_t>& rotations = {}) {
 	CCParams<CryptoContextCKKSRNS> params;
 	params.SetMultiplicativeDepth(2);
 	params.SetScalingModSize(50);
@@ -193,6 +202,8 @@ Context MakeContext() {
 	c.cc->Enable(LEVELEDSHE);
 	c.keys = c.cc->KeyGen();
 	c.cc->EvalMultKeyGen(c.keys.secretKey);
+	if (!rotations.empty())
+		c.cc->EvalRotateKeyGen(c.keys.secretKey, rotations);
 	c.cc->LoadContext(c.keys.publicKey);
 	return c;
 }
@@ -205,6 +216,64 @@ std::vector<double> DecryptValues(Context& c, Ciphertext<DCRTPoly>& ct, size_t n
 }
 
 const std::vector<double> kValues = { 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0 };
+
+// The names of the program's inputs haze recorded "scope": "fixed" (fideslib.inputs.json, haze's inputs index;
+// entries are flat objects, so the braces around a name bound its entry).
+std::set<std::string> FixedInputNames(const fs::path& programDir) {
+	const std::string doc	 = Slurp(programDir / "fideslib.inputs.json");
+	const std::string fixed	 = R"("scope": "fixed")";
+	const std::string needle = R"("name": ")";
+	std::set<std::string> out;
+	EXPECT_FALSE(doc.empty()) << "no fideslib.inputs.json in " << programDir;
+	for (size_t pos = doc.find(needle); pos != std::string::npos; pos = doc.find(needle, pos + 1)) {
+		const size_t open  = doc.rfind('{', pos);
+		const size_t close = doc.find('}', pos);
+		if (open == std::string::npos || close == std::string::npos)
+			continue;
+		if (doc.substr(open, close - open).find(fixed) == std::string::npos)
+			continue;
+		const size_t start = pos + needle.size();
+		out.insert(doc.substr(start, doc.find('"', start) - start));
+	}
+	return out;
+}
+
+hazeInputScope CurrentScope() {
+	hazeInputScope scope = HAZE_INPUT_SCOPE_PER_REQUEST;
+	EXPECT_EQ(hazeGetInputScope(&scope), HAZE_SUCCESS);
+	return scope;
+}
+
+// Per role: how many inputs, and how many of them were recorded fixed.
+struct ScopeCount {
+	size_t total = 0, fixed = 0;
+};
+
+std::map<std::string, ScopeCount> CountByRole(const std::vector<RoleLine>& roles, const std::set<std::string>& fixed) {
+	std::map<std::string, ScopeCount> out;
+	for (const auto& r : roles) {
+		auto& c = out[r.role];
+		++c.total;
+		if (fixed.count(r.name) != 0)
+			++c.fixed;
+	}
+	return out;
+}
+
+std::set<std::string> FixedOfRoleTag(const std::vector<RoleLine>& roles, const std::set<std::string>& fixed, const std::string& role, const std::string& tag) {
+	std::set<std::string> out;
+	for (const auto& r : roles)
+		if (r.role == role && r.tag == tag && fixed.count(r.name) != 0)
+			out.insert(r.name);
+	return out;
+}
+
+size_t CountOfRoleTag(const std::vector<RoleLine>& roles, const std::string& role, const std::string& tag) {
+	size_t n = 0;
+	for (const auto& r : roles)
+		n += (r.role == role && r.tag == tag) ? 1 : 0;
+	return n;
+}
 
 } // namespace
 
@@ -386,5 +455,175 @@ FIDES_TEST_IF(OnHaze(), HazeRoles, OutputAtScaleDegreeZeroIsRefused) {
 		} catch (const std::runtime_error& e) {
 			EXPECT_NE(std::string(e.what()).find("scale degree 0 cannot be decoded"), std::string::npos) << e.what();
 		}
+	}
+}
+
+// Keyswitch keys are deployment state, so the engine records their uploads fixed: the relinearization key and a
+// rotation key here. A plaintext the caller multiplies by goes through the same upload path as the bootstrap's own
+// plaintexts but is the caller's data: with no window of the caller's it stays per-request, as does the ciphertext.
+// The engine's window closes back to the scope it found (per-request).
+FIDES_TEST_IF(OnHaze(), HazeRoles, KeysRecordFixedCallerPlaintextsDoNot) {
+	RunsDir runs("scope-keys");
+	ScopedEnv env;
+	env.set("FIDESLIB_HAZE_RUNS_DIR", runs.root().string());
+	env.set("FIDESLIB_HAZE_KEEP_RUNS", "1");
+	env.unset("FIDESLIB_HAZE_TRACE_ONLY");
+	env.unset("FIDESLIB_HAZE_PROGRAM_KEY");
+	env.unset("FIDESLIB_HAZE_OMIT_INPUTS");
+	{
+		Context c = MakeContext({ 1 });
+		ASSERT_EQ(CurrentScope(), HAZE_INPUT_SCOPE_PER_REQUEST);
+		auto input	   = c.cc->MakeCKKSPackedPlaintext(kValues);
+		auto ct		   = c.cc->Encrypt(input, c.keys.publicKey);
+		auto weights   = c.cc->MakeCKKSPackedPlaintext(std::vector<double>(kValues.size(), 2.0));
+		weights->tag   = "weights";
+		auto squared   = c.cc->EvalMult(ct, ct); // uploads the relinearization key
+		EXPECT_EQ(CurrentScope(), HAZE_INPUT_SCOPE_PER_REQUEST) << "the key upload left its window open";
+		auto weighted  = c.cc->EvalMult(squared, weights); // the caller's plaintext, after the key
+		auto rotated   = c.cc->EvalRotate(ct, 1);		 // uploads a rotation key
+		weighted->tag  = "weighted";
+		rotated->tag   = "rotated";
+		c.cc->MarkOutput(weighted);
+		c.cc->MarkOutput(rotated);
+		EXPECT_EQ(CurrentScope(), HAZE_INPUT_SCOPE_PER_REQUEST);
+		(void)DecryptValues(c, weighted, kValues.size()); // writes the program
+
+		const fs::path program = runs.programDir();
+		ASSERT_FALSE(program.empty());
+		const auto roles = InputRoles(program / "fideslib.input_roles.json");
+		const auto fixed = FixedInputNames(program);
+		SCOPED_TRACE(Slurp(program / "fideslib.input_roles.json"));
+		const auto byRole = CountByRole(roles, fixed);
+		ASSERT_TRUE(byRole.count("key") != 0) << "no key input recorded";
+		EXPECT_GE(byRole.at("key").total, 4u) << "relin + rotation key, two components each";
+		EXPECT_EQ(byRole.at("key").fixed, byRole.at("key").total) << "a key input recorded per-request";
+		EXPECT_EQ(CountOfRoleTag(roles, "plaintext", "weights"), 1u);
+		EXPECT_TRUE(FixedOfRoleTag(roles, fixed, "plaintext", "weights").empty()) << "the caller's plaintext was recorded fixed";
+		if (byRole.count("ciphertext") != 0)
+			EXPECT_EQ(byRole.at("ciphertext").fixed, 0u) << "a ciphertext input recorded fixed";
+		size_t fixedWithRole = 0;
+		for (const auto& [role, n] : byRole)
+			fixedWithRole += n.fixed;
+		EXPECT_EQ(fixedWithRole, fixed.size()) << "a fixed input the roles file does not name";
+	}
+}
+
+// A window the caller opens around the engine stays open across the engine's own: the key upload inside it puts
+// back FIXED, so the caller's plaintext uploaded after it is recorded fixed too, and the scope the caller set is
+// still in force when the engine returns.
+FIDES_TEST_IF(OnHaze(), HazeRoles, EngineWindowKeepsTheCallersWindowOpen) {
+	RunsDir runs("scope-nested");
+	ScopedEnv env;
+	env.set("FIDESLIB_HAZE_RUNS_DIR", runs.root().string());
+	env.set("FIDESLIB_HAZE_KEEP_RUNS", "1");
+	env.unset("FIDESLIB_HAZE_TRACE_ONLY");
+	env.unset("FIDESLIB_HAZE_PROGRAM_KEY");
+	env.unset("FIDESLIB_HAZE_OMIT_INPUTS");
+	{
+		Context c	 = MakeContext();
+		auto input	 = c.cc->MakeCKKSPackedPlaintext(kValues);
+		auto ct		 = c.cc->Encrypt(input, c.keys.publicKey);
+		auto weights = c.cc->MakeCKKSPackedPlaintext(std::vector<double>(kValues.size(), 2.0));
+		weights->tag = "weights";
+		ASSERT_EQ(hazeSetInputScope(HAZE_INPUT_SCOPE_FIXED), HAZE_SUCCESS);
+		auto squared = c.cc->EvalMult(ct, ct); // the engine's key window opens and closes inside the caller's
+		EXPECT_EQ(CurrentScope(), HAZE_INPUT_SCOPE_FIXED) << "the engine ended the caller's window";
+		auto weighted = c.cc->EvalMult(squared, weights);
+		ASSERT_EQ(hazeSetInputScope(HAZE_INPUT_SCOPE_PER_REQUEST), HAZE_SUCCESS);
+		weighted->tag = "weighted";
+		c.cc->MarkOutput(weighted);
+		(void)DecryptValues(c, weighted, kValues.size());
+
+		const fs::path program = runs.programDir();
+		ASSERT_FALSE(program.empty());
+		const auto roles = InputRoles(program / "fideslib.input_roles.json");
+		const auto fixed = FixedInputNames(program);
+		SCOPED_TRACE(Slurp(program / "fideslib.input_roles.json"));
+		const auto byRole = CountByRole(roles, fixed);
+		ASSERT_TRUE(byRole.count("key") != 0) << "no key input recorded";
+		EXPECT_EQ(byRole.at("key").fixed, byRole.at("key").total);
+		EXPECT_EQ(CountOfRoleTag(roles, "plaintext", "weights"), 1u);
+		EXPECT_EQ(FixedOfRoleTag(roles, fixed, "plaintext", "weights").size(), 1u) << "the caller's window ended at the key upload";
+	}
+}
+
+// The bootstrap's precomputed linear-transform plaintexts are deployment state too: in a program that only
+// bootstraps, every extended-basis plaintext input is one of them, and all are recorded fixed, as are its keys. The
+// ciphertext and the engine's own constants (scalars, the monomials of the sparse fold: plaintexts over Q only) are
+// not marked. Sparse 32 slots, level budget {1,1}: the smallest bootstrap the haze
+// engine runs (HazeBootstrapStageTest's first shape).
+FIDES_TEST_IF(OnHaze(), HazeRoles, BootstrapPlaintextsAndKeysRecordFixed) {
+	RunsDir runs("scope-boot");
+	ScopedEnv env;
+	env.set("FIDESLIB_HAZE_RUNS_DIR", runs.root().string());
+	env.set("FIDESLIB_HAZE_KEEP_RUNS", "1");
+	env.unset("FIDESLIB_HAZE_TRACE_ONLY");
+	env.unset("FIDESLIB_HAZE_PROGRAM_KEY");
+	env.unset("FIDESLIB_HAZE_OMIT_INPUTS");
+	env.unset("FIDESLIB_HAZE_BOOT_DEBUG_STAGE");
+	{
+		constexpr uint32_t kSlots = 1u << 5;
+		const std::vector<uint32_t> levelBudget = { 1, 1 };
+		const uint32_t depth = 3 + lbcrypto::FHECKKSRNS::GetBootstrapDepth(levelBudget, lbcrypto::UNIFORM_TERNARY);
+		CCParams<CryptoContextCKKSRNS> params;
+		params.SetMultiplicativeDepth(depth);
+		params.SetScalingModSize(50);
+		params.SetFirstModSize(60);
+		params.SetBatchSize(kSlots);
+		params.SetRingDim(1u << 12);
+		params.SetScalingTechnique(FIXEDAUTO);
+		params.SetKeySwitchTechnique(HYBRID);
+		params.SetNumLargeDigits(3);
+		params.SetSecretKeyDist(UNIFORM_TERNARY);
+		params.SetSecurityLevel(HEStd_NotSet);
+		ConfigureTestEngine(params);
+		auto cc = GenCryptoContext(params);
+		cc->Enable(PKE);
+		cc->Enable(KEYSWITCH);
+		cc->Enable(LEVELEDSHE);
+		cc->Enable(ADVANCEDSHE);
+		cc->Enable(FHE);
+		auto keys = cc->KeyGen();
+		cc->EvalMultKeyGen(keys.secretKey);
+		cc->EvalBootstrapSetup(levelBudget, { 0, 0 }, kSlots, 0, /*precompute=*/true, /*btsfirstboot=*/false);
+		cc->EvalBootstrapKeyGen(keys.secretKey, kSlots);
+		cc->LoadContext(keys.publicKey);
+
+		std::vector<double> values(kSlots, 0.25);
+		auto pt	 = cc->MakeCKKSPackedPlaintext(values, 1, depth - 1, nullptr, kSlots);
+		auto ct	 = cc->Encrypt(pt, keys.publicKey);
+		auto out = cc->EvalBootstrap(ct);
+		EXPECT_EQ(CurrentScope(), HAZE_INPUT_SCOPE_PER_REQUEST) << "the bootstrap left a window open";
+		out->tag = "refreshed";
+		cc->MarkOutput(out);
+		Plaintext back;
+		cc->Decrypt(out, keys.secretKey, &back); // writes the program
+
+		const fs::path program = runs.programDir();
+		ASSERT_FALSE(program.empty());
+		const auto roles = InputRoles(program / "fideslib.input_roles.json");
+		const auto fixed = FixedInputNames(program);
+		SCOPED_TRACE(Slurp(program / "fideslib.input_roles.json"));
+		const auto byRole = CountByRole(roles, fixed);
+		size_t bootPts = 0, bootPtsFixed = 0, constantsFixed = 0;
+		for (const auto& r : roles) {
+			if (r.role != "plaintext")
+				continue;
+			const bool isFixed = fixed.count(r.name) != 0;
+			if (r.extended) {
+				++bootPts;
+				bootPtsFixed += isFixed ? 1 : 0;
+			} else {
+				constantsFixed += isFixed ? 1 : 0;
+			}
+		}
+		EXPECT_GT(bootPts, 0u) << "no bootstrap plaintext recorded";
+		EXPECT_EQ(bootPtsFixed, bootPts) << "a bootstrap plaintext recorded per-request";
+		EXPECT_EQ(constantsFixed, 0u) << "an engine constant (Q-only plaintext) recorded fixed";
+		ASSERT_TRUE(byRole.count("key") != 0) << "no key input recorded";
+		EXPECT_EQ(byRole.at("key").fixed, byRole.at("key").total) << "a bootstrap key recorded per-request";
+		for (const char* perRequest : { "ciphertext", "scalar" })
+			if (byRole.count(perRequest) != 0)
+				EXPECT_EQ(byRole.at(perRequest).fixed, 0u) << "a " << perRequest << " input recorded fixed";
 	}
 }
