@@ -1,6 +1,7 @@
 #ifdef FIDESLIB_ENABLE_HAZE
 
 #include "engine/haze/HazeEngine.hpp"
+#include "engine/haze/HazeInputScope.hpp"
 
 #include "engine/haze/HazeScalarEncode.hpp"
 
@@ -1806,6 +1807,9 @@ void HazeEngine::ensureKeyUploaded(KsKey& key) {
 	// naming the shorter one here would trip base validation or mislabel key residues.
 	std::vector<uint64_t> qpBaseFull = qBase_;
 	qpBaseFull.insert(qpBaseFull.end(), pBase_.begin(), pBase_.end());
+	// A keyswitch key is deployment state (made at keygen, enrolled with the context), never
+	// per-request data: record its uploads fixed, whatever scope the caller has set.
+	const hazebk::FixedInputWindow fixed;
 	for (size_t d = 0; d < digits; ++d) {
 		key.aDigits.push_back(inputChain(key.host.a_limbs[d], qpBaseFull, traceOnly_)); // H2D: full Q∥P rows
 		key.bDigits.push_back(inputChain(key.host.b_limbs[d], qpBaseFull, traceOnly_));
@@ -2395,8 +2399,12 @@ HazeEngine::SparseSwitchKey& HazeEngine::sparseKeyFor(CryptoContextImpl<DCRTPoly
 			throw std::runtime_error("haze backend: the sparse switching key is not over the first primes of Q and P");
 		}
 		const std::vector<uint64_t> base = { key.host.q0, key.host.p0 };
-		key.a							 = inputChain(key.host.a_limbs, base, traceOnly_);
-		key.b							 = inputChain(key.host.b_limbs, base, traceOnly_);
+		{
+			// Deployment state like every keyswitch key (ensureKeyUploaded): recorded fixed.
+			const hazebk::FixedInputWindow fixed;
+			key.a = inputChain(key.host.a_limbs, base, traceOnly_);
+			key.b = inputChain(key.host.b_limbs, base, traceOnly_);
+		}
 		InputRole r;
 		r.declared = traceOnly_;
 		r.role		= "key";
