@@ -352,6 +352,11 @@ class HazeEngine : public Engine {
 	void rebindPayload(hazebk::HazePayload& dst, std::vector<hazebk::LimbChain> comps, const Operand& meta) const;
 	/// @brief Ensure the plaintext is device-resident and return its payload.
 	std::shared_ptr<hazebk::HazePtPayload> ensurePt(CryptoContextImpl<DCRTPoly>& ctx, Plaintext& pt);
+	/// @brief ensurePt for a bootstrap precomputed plaintext (the linear-transform diagonals
+	/// extBsgsStage multiplies by): deployment state, so its upload is recorded fixed. Only for
+	/// those: ensurePt itself is also the EvalAdd/EvalMult(pt) path, whose plaintext's scope is
+	/// the caller's to say.
+	std::shared_ptr<hazebk::HazePtPayload> ensureBootPt(CryptoContextImpl<DCRTPoly>& ctx, Plaintext& pt);
 
 	// ---- Hybrid keyswitch (ops.cpp hybrid_keyswitch is the verified reference) ----
 

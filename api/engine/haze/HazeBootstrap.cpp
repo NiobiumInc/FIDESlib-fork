@@ -5,6 +5,7 @@
 // FIDESlib src/CKKS/Bootstrap.cu is the cross-reference for the stage list.
 
 #include "engine/haze/HazeEngine.hpp"
+#include "engine/haze/HazeInputScope.hpp"
 
 #include "CKKS/StCFirstSaveLevel.hpp"
 #include "CryptoContext.hpp"
@@ -279,6 +280,11 @@ hazebk::LimbChain HazeEngine::extModDownChain(const hazebk::LimbChain& ext, size
 	return evalModDown(surv, pCoeff, pBase_, qPrefix(towers), ModDownLift::Configured);
 }
 
+std::shared_ptr<hazebk::HazePtPayload> HazeEngine::ensureBootPt(CryptoContextImpl<DCRTPoly>& ctx, Plaintext& pt) {
+	const hazebk::FixedInputWindow fixed;
+	return ensurePt(ctx, pt);
+}
+
 HazeEngine::Operand HazeEngine::extBsgsStage(CryptoContextImpl<DCRTPoly>& ctx,
   const Operand& x,
   const std::vector<Plaintext>& pts,
@@ -307,7 +313,9 @@ HazeEngine::Operand HazeEngine::extBsgsStage(CryptoContextImpl<DCRTPoly>& ctx,
 	// precompute must be depth-1 and in the extended Q∥P basis. Trimming the pt's Q part to the
 	// ct's towers is exact only under the FIXED scaling rules (multPtCore's fixedTrimOk); an
 	// exact-level pt is fine under every technique.
-	auto pt0 = ensurePt(ctx, const_cast<Plaintext&>(pts.front()));
+	// Every caller is the bootstrap (linearTransform, evalCoeffsToSlotsFFT), so pts are its
+	// precomputed diagonals: ensureBootPt records them fixed.
+	auto pt0 = ensureBootPt(ctx, const_cast<Plaintext&>(pts.front()));
 	if (pt0->noiseScaleDeg != 1 || pt0->towers < towers + numP) {
 		throw std::runtime_error("haze backend: extended bsgs stage needs plaintexts encoded in the extended basis at depth 1 (noise scale degree " + std::to_string(pt0->noiseScaleDeg) + ", "
 								 + std::to_string(pt0->towers) + " towers for " + std::to_string(towers + numP) + " required)");
@@ -432,7 +440,7 @@ HazeEngine::Operand HazeEngine::extBsgsStage(CryptoContextImpl<DCRTPoly>& ctx,
 				continue;
 			}
 			const size_t k = G + j;
-			auto ptp	   = ensurePt(ctx, const_cast<Plaintext&>(pts[k]));
+			auto ptp	   = ensureBootPt(ctx, const_cast<Plaintext&>(pts[k]));
 			const auto pr  = ptRowsQP(*ptp);
 			if (!started) {
 				innB	= mulRows(fastRot[j].b.asConst(), pr, qpBase);
@@ -448,7 +456,7 @@ HazeEngine::Operand HazeEngine::extBsgsStage(CryptoContextImpl<DCRTPoly>& ctx,
 				continue;
 			}
 			const size_t k = G + j;
-			auto ptp	   = ensurePt(ctx, const_cast<Plaintext&>(pts[k]));
+			auto ptp	   = ensureBootPt(ctx, const_cast<Plaintext&>(pts[k]));
 			const auto pr  = ptRowsQP(*ptp);
 			if (started) {
 				const std::vector<const void*> prQ(pr.begin(), pr.begin() + towers);
