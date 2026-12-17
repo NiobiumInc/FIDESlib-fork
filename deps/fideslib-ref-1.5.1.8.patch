@@ -36,6 +36,19 @@ index 2aefab64..db53666d 100644
  option(WITH_COVTEST "Turn on to enable coverage testing (can be used with g++ only)"   OFF )
  option(WITH_NOISE_DEBUG "Use only when running lattice estimator; not for production"  OFF )
  option(WITH_REDUCED_NOISE "Enable reduced noise within HKS and BFV HPSPOVERQ modes"    OFF )
+diff --git a/src/core/include/lattice/field2n.h b/src/core/include/lattice/field2n.h
+index 5a90277d..53f94325 100644
+--- a/src/core/include/lattice/field2n.h
++++ b/src/core/include/lattice/field2n.h
+@@ -370,4 +370,8 @@ inline std::ostream& operator<<(std::ostream& os, const Field2n& m) {
+ 
+ }  // namespace lbcrypto
+ 
++
++// Registered in this header, not lattice.cpp: see the note in lattice/hal/lat-backend.h.
++CEREAL_CLASS_VERSION(lbcrypto::Field2n, lbcrypto::Field2n::SerializedVersion());
++
+ #endif
 diff --git a/src/core/include/lattice/hal/default/dcrtpoly.h b/src/core/include/lattice/hal/default/dcrtpoly.h
 index ca8138a1..1ff345a5 100644
 --- a/src/core/include/lattice/hal/default/dcrtpoly.h
@@ -76,6 +89,197 @@ index 629481b2..2da44598 100644
 +protected:
      void ArbitrarySwitchFormat();
  };
+ 
+diff --git a/src/core/include/lattice/hal/lat-backend.h b/src/core/include/lattice/hal/lat-backend.h
+index b09d3d5e..02019c3c 100644
+--- a/src/core/include/lattice/hal/lat-backend.h
++++ b/src/core/include/lattice/hal/lat-backend.h
+@@ -97,4 +97,36 @@ using M6DCRTPoly   = void;
+ 
+ }  // namespace lbcrypto
+ 
++
++// Serialization versions, registered here rather than in the library's .cpp files. A
++// static link (static OpenFHE, Emscripten) drops a .cpp that nothing else references,
++// and with it any registration it holds, so archives would record version 0 where a
++// shared library records the real one. A header is a safe place: cereal keys Version<T>
++// on a tag in an anonymous namespace, so each translation unit that includes this header
++// runs its own registration, an idempotent insert into cereal's process-wide map.
++CEREAL_CLASS_VERSION(lbcrypto::ElemParams<NativeInteger>, lbcrypto::ElemParams<NativeInteger>::SerializedVersion());
++CEREAL_CLASS_VERSION(lbcrypto::ILNativeParams, lbcrypto::ILNativeParams::SerializedVersion());
++CEREAL_CLASS_VERSION(lbcrypto::NativePoly, lbcrypto::NativePoly::SerializedVersion());
++#ifdef WITH_BE2
++CEREAL_CLASS_VERSION(lbcrypto::ElemParams<M2Integer>, lbcrypto::ElemParams<M2Integer>::SerializedVersion());
++CEREAL_CLASS_VERSION(lbcrypto::M2Params, lbcrypto::M2Params::SerializedVersion());
++CEREAL_CLASS_VERSION(lbcrypto::M2DCRTParams, lbcrypto::M2DCRTParams::SerializedVersion());
++CEREAL_CLASS_VERSION(lbcrypto::M2Poly, lbcrypto::M2Poly::SerializedVersion());
++CEREAL_CLASS_VERSION(lbcrypto::M2DCRTPoly, lbcrypto::M2DCRTPoly::SerializedVersion());
++#endif
++#ifdef WITH_BE4
++CEREAL_CLASS_VERSION(lbcrypto::ElemParams<M4Integer>, lbcrypto::ElemParams<M4Integer>::SerializedVersion());
++CEREAL_CLASS_VERSION(lbcrypto::M4Params, lbcrypto::M4Params::SerializedVersion());
++CEREAL_CLASS_VERSION(lbcrypto::M4DCRTParams, lbcrypto::M4DCRTParams::SerializedVersion());
++CEREAL_CLASS_VERSION(lbcrypto::M4Poly, lbcrypto::M4Poly::SerializedVersion());
++CEREAL_CLASS_VERSION(lbcrypto::M4DCRTPoly, lbcrypto::M4DCRTPoly::SerializedVersion());
++#endif
++#ifdef WITH_NTL
++CEREAL_CLASS_VERSION(lbcrypto::ElemParams<M6Integer>, lbcrypto::ElemParams<M6Integer>::SerializedVersion());
++CEREAL_CLASS_VERSION(lbcrypto::M6Params, lbcrypto::M6Params::SerializedVersion());
++CEREAL_CLASS_VERSION(lbcrypto::M6DCRTParams, lbcrypto::M6DCRTParams::SerializedVersion());
++CEREAL_CLASS_VERSION(lbcrypto::M6Poly, lbcrypto::M6Poly::SerializedVersion());
++CEREAL_CLASS_VERSION(lbcrypto::M6DCRTPoly, lbcrypto::M6DCRTPoly::SerializedVersion());
++#endif
++
+ #endif
+diff --git a/src/core/include/math/math-hal.h b/src/core/include/math/math-hal.h
+index 0a1d0819..fd2250fc 100644
+--- a/src/core/include/math/math-hal.h
++++ b/src/core/include/math/math-hal.h
+@@ -135,4 +135,26 @@ struct ArbTypedef<M6Vector> {
+ template <typename VecType>
+ using ChineseRemainderTransformArb = typename ArbTypedef<VecType>::type;
+ 
++
++// Serialization versions, registered here rather than in the library's .cpp files. A
++// static link (static OpenFHE, Emscripten) drops a .cpp that nothing else references,
++// and with it any registration it holds, so archives would record version 0 where a
++// shared library records the real one. A header is a safe place: cereal keys Version<T>
++// on a tag in an anonymous namespace, so each translation unit that includes this header
++// runs its own registration, an idempotent insert into cereal's process-wide map.
++CEREAL_CLASS_VERSION(NativeInteger, NativeInteger::SerializedVersion());
++CEREAL_CLASS_VERSION(NativeVector, NativeVector::SerializedVersion());
++#ifdef WITH_BE2
++CEREAL_CLASS_VERSION(M2Integer, M2Integer::SerializedVersion());
++CEREAL_CLASS_VERSION(M2Vector, M2Vector::SerializedVersion());
++#endif
++#ifdef WITH_BE4
++CEREAL_CLASS_VERSION(M4Integer, M4Integer::SerializedVersion());
++CEREAL_CLASS_VERSION(M4Vector, M4Vector::SerializedVersion());
++#endif
++#ifdef WITH_NTL
++CEREAL_CLASS_VERSION(M6Integer, M6Integer::SerializedVersion());
++CEREAL_CLASS_VERSION(M6Vector, M6Vector::SerializedVersion());
++#endif
++
+ #endif
+diff --git a/src/core/lib/lattice/lattice.cpp b/src/core/lib/lattice/lattice.cpp
+index 34b256ee..7a14328d 100644
+--- a/src/core/lib/lattice/lattice.cpp
++++ b/src/core/lib/lattice/lattice.cpp
+@@ -71,10 +71,7 @@ template class Matrix<Field2n>;
+ 
+ }  // namespace lbcrypto
+ 
+-CEREAL_CLASS_VERSION(lbcrypto::ElemParams<NativeInteger>, lbcrypto::ElemParams<NativeInteger>::SerializedVersion());
+-CEREAL_CLASS_VERSION(lbcrypto::ILNativeParams, lbcrypto::ILNativeParams::SerializedVersion());
+-CEREAL_CLASS_VERSION(lbcrypto::NativePoly, lbcrypto::NativePoly::SerializedVersion());
+-CEREAL_CLASS_VERSION(lbcrypto::Field2n, lbcrypto::Field2n::SerializedVersion());
++// Serialization versions: registered in lattice/hal/lat-backend.h and lattice/field2n.h.
+ 
+ //---------------------------------------------------------------------------------------------
+ #ifdef WITH_BE2
+@@ -103,11 +100,7 @@ template Matrix<M2Integer> Rotate(Matrix<M2DCRTPoly> const& inMat);
+ 
+ }  // namespace lbcrypto
+ 
+-CEREAL_CLASS_VERSION(lbcrypto::ElemParams<M2Integer>, lbcrypto::ElemParams<M2Integer>::SerializedVersion());
+-CEREAL_CLASS_VERSION(lbcrypto::M2Params, lbcrypto::M2Params::SerializedVersion());
+-CEREAL_CLASS_VERSION(lbcrypto::M2DCRTParams, lbcrypto::M2DCRTParams::SerializedVersion());
+-CEREAL_CLASS_VERSION(lbcrypto::M2Poly, lbcrypto::M2Poly::SerializedVersion());
+-CEREAL_CLASS_VERSION(lbcrypto::M2DCRTPoly, lbcrypto::M2DCRTPoly::SerializedVersion());
++// Serialization versions: registered in lattice/hal/lat-backend.h and lattice/field2n.h.
+ #endif
+ 
+ //---------------------------------------------------------------------------------------------
+@@ -137,11 +130,7 @@ template Matrix<M4Integer> Rotate(Matrix<M4DCRTPoly> const& inMat);
+ 
+ }  // namespace lbcrypto
+ 
+-CEREAL_CLASS_VERSION(lbcrypto::ElemParams<M4Integer>, lbcrypto::ElemParams<M4Integer>::SerializedVersion());
+-CEREAL_CLASS_VERSION(lbcrypto::M4Params, lbcrypto::M4Params::SerializedVersion());
+-CEREAL_CLASS_VERSION(lbcrypto::M4DCRTParams, lbcrypto::M4DCRTParams::SerializedVersion());
+-CEREAL_CLASS_VERSION(lbcrypto::M4Poly, lbcrypto::M4Poly::SerializedVersion());
+-CEREAL_CLASS_VERSION(lbcrypto::M4DCRTPoly, lbcrypto::M4DCRTPoly::SerializedVersion());
++// Serialization versions: registered in lattice/hal/lat-backend.h and lattice/field2n.h.
+ #endif
+ 
+ //---------------------------------------------------------------------------------------------
+@@ -171,9 +160,5 @@ template Matrix<M6Integer> Rotate(Matrix<M6DCRTPoly> const& inMat);
+ 
+ }  // namespace lbcrypto
+ 
+-CEREAL_CLASS_VERSION(lbcrypto::ElemParams<M6Integer>, lbcrypto::ElemParams<M6Integer>::SerializedVersion());
+-CEREAL_CLASS_VERSION(lbcrypto::M6Params, lbcrypto::M6Params::SerializedVersion());
+-CEREAL_CLASS_VERSION(lbcrypto::M6DCRTParams, lbcrypto::M6DCRTParams::SerializedVersion());
+-CEREAL_CLASS_VERSION(lbcrypto::M6Poly, lbcrypto::M6Poly::SerializedVersion());
+-CEREAL_CLASS_VERSION(lbcrypto::M6DCRTPoly, lbcrypto::M6DCRTPoly::SerializedVersion());
++// Serialization versions: registered in lattice/hal/lat-backend.h and lattice/field2n.h.
+ #endif
+diff --git a/src/core/lib/math/hal/bigintdyn/be4-math-impl.cpp b/src/core/lib/math/hal/bigintdyn/be4-math-impl.cpp
+index 9d229eaa..53eb071c 100644
+--- a/src/core/lib/math/hal/bigintdyn/be4-math-impl.cpp
++++ b/src/core/lib/math/hal/bigintdyn/be4-math-impl.cpp
+@@ -78,7 +78,7 @@ template class Matrix<M4Vector>;
+ 
+ }  // namespace lbcrypto
+ 
+-CEREAL_CLASS_VERSION(M4Integer, M4Integer::SerializedVersion());
+-CEREAL_CLASS_VERSION(M4Vector, M4Vector::SerializedVersion());
++// Serialization versions are registered in a header (math/math-hal.h), not here: a static link
++// drops a .cpp that nothing else references, and with it any registration it holds.
+ 
+ #endif
+diff --git a/src/core/lib/math/hal/bigintfxd/be2-math-impl.cpp b/src/core/lib/math/hal/bigintfxd/be2-math-impl.cpp
+index 69c32106..c75883b2 100644
+--- a/src/core/lib/math/hal/bigintfxd/be2-math-impl.cpp
++++ b/src/core/lib/math/hal/bigintfxd/be2-math-impl.cpp
+@@ -78,7 +78,7 @@ template class Matrix<M2Vector>;
+ 
+ }  // namespace lbcrypto
+ 
+-CEREAL_CLASS_VERSION(M2Integer, M2Integer::SerializedVersion());
+-CEREAL_CLASS_VERSION(M2Vector, M2Vector::SerializedVersion());
++// Serialization versions are registered in a header (math/math-hal.h), not here: a static link
++// drops a .cpp that nothing else references, and with it any registration it holds.
+ 
+ #endif
+diff --git a/src/core/lib/math/hal/bigintntl/be6-math-impl.cpp b/src/core/lib/math/hal/bigintntl/be6-math-impl.cpp
+index d0733e69..5bcdd742 100644
+--- a/src/core/lib/math/hal/bigintntl/be6-math-impl.cpp
++++ b/src/core/lib/math/hal/bigintntl/be6-math-impl.cpp
+@@ -82,7 +82,7 @@ template class Matrix<M6Vector>;
+ 
+ }  // namespace lbcrypto
+ 
+-CEREAL_CLASS_VERSION(M6Integer, M6Integer::SerializedVersion());
+-CEREAL_CLASS_VERSION(M6Vector, M6Vector::SerializedVersion());
++// Serialization versions are registered in a header (math/math-hal.h), not here: a static link
++// drops a .cpp that nothing else references, and with it any registration it holds.
+ 
+ #endif  // WITH_NTL
+diff --git a/src/core/lib/math/hal/intnat/benative-math-impl.cpp b/src/core/lib/math/hal/intnat/benative-math-impl.cpp
+index b63b4058..6c3f9213 100644
+--- a/src/core/lib/math/hal/intnat/benative-math-impl.cpp
++++ b/src/core/lib/math/hal/intnat/benative-math-impl.cpp
+@@ -83,5 +83,5 @@ template class Matrix<NativeVector>;
+ 
+ }  // namespace lbcrypto
+ 
+-CEREAL_CLASS_VERSION(NativeInteger, NativeInteger::SerializedVersion());
+-CEREAL_CLASS_VERSION(NativeVector, NativeVector::SerializedVersion());
++// Serialization versions are registered in a header (math/math-hal.h), not here: a static link
++// drops a .cpp that nothing else references, and with it any registration it holds.
+diff --git a/src/core/lib/utils/prng/blake2engine.cpp b/src/core/lib/utils/prng/blake2engine.cpp
+index 9a073944..0bfc9d9a 100644
+--- a/src/core/lib/utils/prng/blake2engine.cpp
++++ b/src/core/lib/utils/prng/blake2engine.cpp
+@@ -34,6 +34,7 @@
+ #include "utils/memory.h"
+ 
+ #include <chrono>
++#include <cstdlib>  // malloc, free
+ #include <random>
+ #include <thread>
  
 diff --git a/src/pke/include/cryptocontext.h b/src/pke/include/cryptocontext.h
 index 4b9882fc..58f076b7 100644
@@ -124,6 +328,19 @@ index 4b9882fc..58f076b7 100644
      void SetCKKSBootCorrectionFactor(uint32_t cf) {
          return m_scheme->SetCKKSBootCorrectionFactor(cf);
      }
+diff --git a/src/pke/include/encoding/encodingparams.h b/src/pke/include/encoding/encodingparams.h
+index a1afb81d..746a5b7d 100644
+--- a/src/pke/include/encoding/encodingparams.h
++++ b/src/pke/include/encoding/encodingparams.h
+@@ -323,4 +323,8 @@ inline bool operator==(const std::shared_ptr<EncodingParamsImpl>& o1, const std:
+ 
+ }  // namespace lbcrypto
+ 
++
++// Registered in this header, not encodingparams.cpp: see the note in lattice/hal/lat-backend.h.
++CEREAL_CLASS_VERSION(lbcrypto::EncodingParamsImpl, lbcrypto::EncodingParamsImpl::SerializedVersion());
++
+ #endif
 diff --git a/src/pke/include/scheme/ckksrns/ckksrns-fhe.h b/src/pke/include/scheme/ckksrns/ckksrns-fhe.h
 index a7d4e7dd..74abba9a 100644
 --- a/src/pke/include/scheme/ckksrns/ckksrns-fhe.h
@@ -367,6 +584,17 @@ index f7b1e62a..1c59687b 100644
      // Stores NTL precomputations for [t]_{q_i}
      std::vector<NativeInteger> m_tModqPrecon;
  
+diff --git a/src/pke/lib/encoding/encodingparams.cpp b/src/pke/lib/encoding/encodingparams.cpp
+index 9bab6038..043e0cad 100644
+--- a/src/pke/lib/encoding/encodingparams.cpp
++++ b/src/pke/lib/encoding/encodingparams.cpp
+@@ -35,4 +35,5 @@
+ 
+ #include "encoding/encodingparams.h"
+ 
+-CEREAL_CLASS_VERSION(lbcrypto::EncodingParamsImpl, lbcrypto::EncodingParamsImpl::SerializedVersion());
++// Serialization versions are registered in a header (encoding/encodingparams.h), not here: a static link
++// drops a .cpp that nothing else references, and with it any registration it holds.
 diff --git a/src/pke/lib/scheme/ckksrns/ckksrns-fhe.cpp b/src/pke/lib/scheme/ckksrns/ckksrns-fhe.cpp
 index 8f2772da..1a3c1529 100644
 --- a/src/pke/lib/scheme/ckksrns/ckksrns-fhe.cpp

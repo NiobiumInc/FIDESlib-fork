@@ -13,6 +13,11 @@
 # test-package.sh skips that leg unless FIDESLIB_FPGA_TARGET and NBCC_FHETCH_REPLAY
 # are set, which is how the hardware legs are exercised on an FPGA host instead.
 #
+# Beside them it builds the browser-client packages (build-wasm): OpenFHE compiled to
+# WebAssembly, wasm32 and wasm64, from the same OpenFHE source, patch and options. The
+# consume-wasm jobs prove each against the linux-x86-64 package with
+# packaging/test-wasm-package.sh, and they are published with the rest.
+#
 # Pull requests and pushes to nb_main that touch the paths below build and consume the
 # packages; they never publish. A nightly run publishes nb_main at most once a day, and
 # only when something new reached the packages since the last release (see the version
@@ -297,6 +302,90 @@ jobs:
           path: dist/*.tar.gz
           if-no-files-found: error
 
+  # The browser-client packages: OpenFHE for WebAssembly, built by packaging/build-wasm.sh
+  # from the same OpenFHE source, patch and options as the packages above
+  # (packaging/openfhe-common.sh). Same rule as build: nothing is built for a release whose
+  # tests did not pass. The artifact names start with fideslib- so the release and report
+  # jobs pick them up with the rest.
+  build-wasm:
+    needs: [version, cpu-tests, gpu-tests]
+    if: >-
+      !cancelled() && needs.version.outputs.run == 'true' &&
+      contains(fromJSON('["success", "skipped"]'), needs.cpu-tests.result) &&
+      contains(fromJSON('["success", "skipped"]'), needs.gpu-tests.result)
+    name: build ${{ matrix.arch }}
+    runs-on: ubuntu-24.04
+    # OpenFHE for WebAssembly builds in minutes; the limit stops a stalled download.
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [wasm32, wasm64]
+    env:
+      # The Emscripten every browser-client package is built with. BUILDINFO records it and
+      # a consumer must compile with the same one, so changing it changes what consumers
+      # install. emsdk tags each release with its version.
+      EMSCRIPTEN_VERSION: '7.0.2'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # OpenFHE is the only submodule this build reads. A full clone, not a shallow one, so
+      # BUILDINFO can name the tag the pinned commit carries.
+      - name: Fetch OpenFHE
+        run: git submodule update --init deps/openfhe-src
+
+      - name: Install Emscripten
+        timeout-minutes: 10
+        run: |
+          git clone --depth 1 --branch "$EMSCRIPTEN_VERSION" https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install "$EMSCRIPTEN_VERSION"
+          "$RUNNER_TEMP/emsdk/emsdk" activate "$EMSCRIPTEN_VERSION"
+
+      - name: Build the browser-client package
+        id: build
+        shell: bash
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh" >/dev/null
+          WASM_ARCH="${{ matrix.arch }}" JOBS="$(nproc)" \
+          BUILD_ROOT="${RUNNER_TEMP}/fideslib-wasm-build" \
+          OUT_DIR="${GITHUB_WORKSPACE}/dist" \
+            bash packaging/build-wasm.sh "${{ needs.version.outputs.version }}" 2>&1 \
+            | tee "$RUNNER_TEMP/build.log"
+
+      - name: Report the build
+        if: always()
+        shell: bash
+        env:
+          LEG: ${{ matrix.arch }}
+          OUTCOME: ${{ steps.build.outcome }}
+        run: |
+          {
+            echo "### build $LEG: $OUTCOME"
+            if ls dist/*.tar.gz >/dev/null 2>&1; then
+              echo
+              echo "| Package | Size | sha256 |"
+              echo "|---|---:|---|"
+              for f in dist/*.tar.gz; do
+                echo "| \`$(basename "$f")\` | $(awk -v b="$(wc -c < "$f")" 'BEGIN { printf "%.1f", b / 1048576 }') MiB | \`$(sha256sum "$f" | cut -d' ' -f1)\` |"
+              done
+            fi
+            if [ "$OUTCOME" != success ] && [ -s "$RUNNER_TEMP/build.log" ]; then
+              echo
+              echo "<details><summary>Last 60 lines of the build log</summary>"
+              echo
+              echo '```'
+              tail -n 60 "$RUNNER_TEMP/build.log"
+              echo '```'
+              echo "</details>"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: fideslib-client-${{ matrix.arch }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
   # The fresh-server proof: these runners receive only the tarball and the test
   # script. The older distros additionally confirm the glibc floor holds *below* the
   # image that produced the artifact.
@@ -443,8 +532,91 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # The browser-client counterpart of consume. A fresh runner gets only the two tarballs
+  # and the test script, installs the Emscripten version the package's BUILDINFO names (as
+  # its README tells a developer to), and runs packaging/test-wasm-package.sh against the
+  # linux-x86-64 package: keys and ciphertexts cross in both directions, and the browser
+  # client, native OpenFHE and the FIDESlib server compute byte-identical results.
+  # emsdk's own Node (24.19 with Emscripten 7.0.2) runs the client, passed as NODE: emsdk
+  # leaves the runner's preinstalled node first on PATH, and wasm64 needs Node 24 or newer.
+  consume-wasm:
+    needs: [build, build-wasm, version]
+    # As consume: run whenever the builds succeeded, whatever build's own skipped needs.
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.build-wasm.result == 'success' }}
+    name: consume ${{ matrix.arch }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [wasm32, wasm64]
+    steps:
+      # Only the test script is taken from the repo. Everything it compiles comes from the
+      # tarballs, the parity example included.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: packaging/test-wasm-package.sh
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: fideslib-client-${{ matrix.arch }}
+          path: dist/client
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: fideslib-linux-x86-64
+          path: dist/fideslib
+
+      - name: Install the Emscripten the package names
+        id: toolchain
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          client=(dist/client/*.tar.gz)
+          [ -f "${client[0]}" ] || { echo "no browser-client tarball in dist/client" >&2; exit 1; }
+          ver=$(tar -xzOf "${client[0]}" --wildcards '*/BUILDINFO' | awk '$1 == "emscripten" { print $2 }')
+          [ -n "$ver" ] || { echo "the package's BUILDINFO names no Emscripten version" >&2; exit 1; }
+          git clone --depth 1 --branch "$ver" https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install "$ver"
+          "$RUNNER_TEMP/emsdk/emsdk" activate "$ver"
+
+      - name: Prove the package against the FIDESlib package
+        id: consume
+        shell: bash
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh" >/dev/null
+          client=(dist/client/*.tar.gz)
+          fideslib=(dist/fideslib/*.tar.gz)
+          [ -x "${EMSDK_NODE:-}" ] || { echo "emsdk exported no EMSDK_NODE" >&2; exit 1; }
+          NODE="$EMSDK_NODE" bash packaging/test-wasm-package.sh "${client[0]}" "${fideslib[0]}" \
+            "$RUNNER_TEMP/wasmtest" 2>&1 | tee "$RUNNER_TEMP/consume.log"
+
+      - name: Report the consumer
+        if: always()
+        shell: bash
+        env:
+          LEG: ${{ matrix.arch }}
+          TOOLCHAIN: ${{ steps.toolchain.outcome }}
+          OUTCOME: ${{ steps.consume.outcome }}
+        run: |
+          {
+            echo "### consume $LEG: $OUTCOME"
+            echo
+            echo "- Emscripten install: $TOOLCHAIN"
+            if [ -s "$RUNNER_TEMP/consume.log" ]; then
+              echo
+              echo "<details><summary>Parity test log</summary>"
+              echo
+              echo '```'
+              tail -n 60 "$RUNNER_TEMP/consume.log"
+              echo '```'
+              echo "</details>"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
   release:
-    needs: [cpu-tests, gpu-tests, build, consume, version]
+    needs: [cpu-tests, gpu-tests, build, consume, build-wasm, consume-wasm, version]
     # The nightly, when the version job found something new, or a manual run with publish
     # on. Pushes to nb_main and pull requests never publish.
     if: >-
@@ -601,7 +773,7 @@ jobs:
   # the CUDA packages were built, whether the run published, and the packages it built.
   # It runs even when a build or a consumer failed, which is when it matters most.
   report:
-    needs: [version, cpu-tests, gpu-tests, build, consume, release, pin-test, nix-check, nix-release]
+    needs: [version, cpu-tests, gpu-tests, build, consume, build-wasm, consume-wasm, release, pin-test, nix-check, nix-release]
     if: always()
     runs-on: ubuntu-24.04
     permissions:
