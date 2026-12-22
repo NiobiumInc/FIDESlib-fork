@@ -533,7 +533,6 @@ if (FIDESLIB_ENABLE_HAZE)
         set_target_properties(fideslib_binding_reader PROPERTIES
             IMPORTED_LOCATION "${_FHETCH_FORMATS}"
             INTERFACE_INCLUDE_DIRECTORIES "${_FHETCH_INCLUDE}"
-            INTERFACE_COMPILE_DEFINITIONS FIDESLIB_HAVE_BINDING_READER
         )
         if (_HAZE_VENDORED)
             add_dependencies(fideslib_binding_reader niobium_haze)
@@ -757,6 +756,8 @@ if (FIDESLIB_COMPILE_TESTS)
 
     if (FIDESLIB_ENABLE_CUDA)
         file(GLOB_RECURSE TEST_SOURCE ${TEST_SOURCE_DIR}/*.cpp ${TEST_SOURCE_DIR}/*.cu)
+        # test/binding needs the binding record reader and is added below, where there is one.
+        list(FILTER TEST_SOURCE EXCLUDE REGEX "^${TEST_SOURCE_DIR}/binding/")
         # The multi-GPU tests include nccl.h unconditionally, so on a machine
         # without NCCL the whole suite failed to build (single-GPU CI runners).
         # Leave them out when NCCL is absent; the library itself already builds
@@ -809,13 +810,21 @@ if (FIDESLIB_COMPILE_TESTS)
         gtest_discover_tests(fideslib-cpu-test DISCOVERY_MODE PRE_TEST)
     endif ()
 
-    # ApiHazeRolesTests reads the binding record haze wrote with fhetch's own reader, where
-    # there is one (FIDESLIB_HAVE_BINDING_READER).
-    foreach (_test fideslib-test fideslib-cpu-test)
-        if (TARGET ${_test} AND TARGET fideslib_binding_reader)
-            target_link_libraries(${_test} PRIVATE fideslib_binding_reader)
+    # test/binding reads the binding record haze wrote with fhetch's own reader, so it is part of
+    # a test binary only where there is one. A build without the reader has no such tests rather
+    # than skipped ones; the haze CI job checks that its binary has them (check_coverage.py).
+    if (TARGET fideslib_binding_reader)
+        file(GLOB BINDING_TEST_SOURCE ${TEST_SOURCE_DIR}/binding/*.cpp)
+        if (FIDESLIB_ENABLE_CUDA)
+            set_source_files_properties(${BINDING_TEST_SOURCE} PROPERTIES LANGUAGE CUDA)
         endif ()
-    endforeach ()
+        foreach (_test fideslib-test fideslib-cpu-test)
+            if (TARGET ${_test})
+                target_sources(${_test} PRIVATE ${BINDING_TEST_SOURCE})
+                target_link_libraries(${_test} PRIVATE fideslib_binding_reader)
+            endif ()
+        endforeach ()
+    endif ()
 
 endif ()
 

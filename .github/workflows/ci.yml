@@ -237,6 +237,16 @@ jobs:
             .ci/release-build/haze
           key: ${{ steps.key.outputs.deps }}
 
+      # test/binding is compiled only into a build that has the binding record reader, which this
+      # build must have: its tests have to be in the binary, registered on some backend. A build
+      # that lost the reader fails here instead of running without them.
+      - name: Check that the binding record tests are in the binary
+        working-directory: .ci/release-build/fideslib-test
+        run: |
+          source /opt/rh/gcc-toolset-14/enable
+          python3 "$GITHUB_WORKSPACE/.github/scripts/check_coverage.py" --binary ./fideslib-cpu-test \
+            --sources "$GITHUB_WORKSPACE"/test/binding/*.cpp
+
       # haze writes each program's trace under /tmp by default (several GB over a full
       # run), so point it at the workspace disk.
       - name: Test
