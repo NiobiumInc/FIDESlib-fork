@@ -464,6 +464,17 @@ if (FIDESLIB_ENABLE_HAZE)
         set(_HAZE_SO "${_HAZE_DIR}/build/libhaze${CMAKE_SHARED_LIBRARY_SUFFIX}")
     endif ()
 
+    # fhetch's binding record reader (its nbfhetch_formats library), for the tests that read the
+    # record haze wrote: libhaze does not export the reader, and the haze build leaves the
+    # archive under the directory libhaze is in. Without the fhetch tree the haze tree vendors
+    # (haze built against a fhetch elsewhere) there is no reader, and those tests are not compiled.
+    get_filename_component(_HAZE_LIB_DIR "${_HAZE_SO}" DIRECTORY)
+    set(_FHETCH_INCLUDE "${_HAZE_DIR}/vendor/niobium-fhetch/include")
+    set(_FHETCH_FORMATS "")
+    if (EXISTS "${_FHETCH_INCLUDE}/niobium/binding_record.h")
+        set(_FHETCH_FORMATS "${_HAZE_LIB_DIR}/vendor/niobium-fhetch/libnbfhetch_formats.a")
+    endif ()
+
     if (_HAZE_VENDORED)
         if (NOT EXISTS "${_HAZE_DIR}/Makefile")
             message(FATAL_ERROR "vendored haze missing at ${_HAZE_DIR}. Run: "
@@ -483,7 +494,7 @@ if (FIDESLIB_ENABLE_HAZE)
             # cheap no-op when nothing changed and recompiles only what a submodule
             # bump touched (a haze update thus triggers a haze rebuild automatically).
             BUILD_ALWAYS      1
-            BUILD_BYPRODUCTS  "${_HAZE_SO}"
+            BUILD_BYPRODUCTS  "${_HAZE_SO}" ${_FHETCH_FORMATS}
         )
     else ()
         if (NOT EXISTS "${_HAZE_SO}")
@@ -514,6 +525,19 @@ if (FIDESLIB_ENABLE_HAZE)
         set_property(TARGET haze::haze APPEND PROPERTY
             INTERFACE_LINK_OPTIONS "-Wl,-rpath,${_HAZE_DIR}/build")
         add_dependencies(fideslib niobium_haze)
+    endif ()
+
+    # The vendored build makes the archive at build time; any other must have it already.
+    if (_FHETCH_FORMATS AND (_HAZE_VENDORED OR EXISTS "${_FHETCH_FORMATS}"))
+        add_library(fideslib_binding_reader STATIC IMPORTED GLOBAL)
+        set_target_properties(fideslib_binding_reader PROPERTIES
+            IMPORTED_LOCATION "${_FHETCH_FORMATS}"
+            INTERFACE_INCLUDE_DIRECTORIES "${_FHETCH_INCLUDE}"
+            INTERFACE_COMPILE_DEFINITIONS FIDESLIB_HAVE_BINDING_READER
+        )
+        if (_HAZE_VENDORED)
+            add_dependencies(fideslib_binding_reader niobium_haze)
+        endif ()
     endif ()
 
     target_compile_definitions(fideslib PUBLIC FIDESLIB_ENABLE_HAZE)
@@ -784,6 +808,14 @@ if (FIDESLIB_COMPILE_TESTS)
         set_target_properties(fideslib-cpu-test PROPERTIES POSITION_INDEPENDENT_CODE ON)
         gtest_discover_tests(fideslib-cpu-test DISCOVERY_MODE PRE_TEST)
     endif ()
+
+    # ApiHazeRolesTests reads the binding record haze wrote with fhetch's own reader, where
+    # there is one (FIDESLIB_HAVE_BINDING_READER).
+    foreach (_test fideslib-test fideslib-cpu-test)
+        if (TARGET ${_test} AND TARGET fideslib_binding_reader)
+            target_link_libraries(${_test} PRIVATE fideslib_binding_reader)
+        endif ()
+    endforeach ()
 
 endif ()
 
