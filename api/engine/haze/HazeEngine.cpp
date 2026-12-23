@@ -108,7 +108,8 @@ Ciphertext<DCRTPoly> wrapDeviceResult(CryptoContextImpl<DCRTPoly>& ctx, const Ci
 
 /// @brief Whether a plaintext its caller tagged `tag` is a constant of the program. The rule: a
 /// plaintext the caller tagged is an input, supplied at run time; an untagged one is a constant of
-/// the program. This predates binding labels and is an open design question: do not extend it.
+/// the program. The rule is kept deliberately and is not to be extended: a tagged plaintext is the
+/// one run-time input that is no ciphertext, and its caller supplies it in the clear, unencrypted.
 bool plaintextIsConstant(const std::string& tag) {
 	return tag.empty();
 }
