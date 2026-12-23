@@ -64,6 +64,11 @@ set(FIDESLIB_HAZE_DIR "" CACHE PATH "Override: externally-built haze tree (empty
 # (<dir>/build/libhaze.so); a release build configures haze into its own build
 # directory, so the headers and the artifact no longer share a root.
 set(FIDESLIB_HAZE_LIB "" CACHE FILEPATH "Override: path to libhaze.{so,dylib} (empty derives it from FIDESLIB_HAZE_DIR).")
+# Prefix of an installed nbbf library (static, PIC), handed to the vendored haze
+# build. With it, finalizing a haze program also writes its labelled inputs, keys
+# and constants as NBBF upload files; empty (default), none are written. An
+# externally-built haze (FIDESLIB_HAZE_DIR) decides this in its own build.
+set(FIDESLIB_NBBF_DIR "" CACHE PATH "Prefix of an installed nbbf library for the vendored haze build (empty: haze writes no NBBF upload files).")
 
 # Export compile commands for debugging.
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE INTERNAL "")
@@ -484,11 +489,15 @@ if (FIDESLIB_ENABLE_HAZE)
         # stock-OpenFHE + e2e build (not needed to produce libhaze). Builds at build time,
         # so configure stays fast; requires cmake/ninja/make on PATH.
         include(ExternalProject)
+        set(_HAZE_NBBF_ARG "")
+        if (FIDESLIB_NBBF_DIR)
+            set(_HAZE_NBBF_ARG "NBBF_DIR=${FIDESLIB_NBBF_DIR}")
+        endif ()
         ExternalProject_Add(niobium_haze
             SOURCE_DIR        "${_HAZE_DIR}"
             BUILD_IN_SOURCE   1
             CONFIGURE_COMMAND ""
-            BUILD_COMMAND     make build MODE=release HAZE_BUILD_E2E_TESTS=0
+            BUILD_COMMAND     make build MODE=release HAZE_BUILD_E2E_TESTS=0 ${_HAZE_NBBF_ARG}
             INSTALL_COMMAND   ""
             # Always invoke haze's make: it is timestamp-incremental, so this is a
             # cheap no-op when nothing changed and recompiles only what a submodule
