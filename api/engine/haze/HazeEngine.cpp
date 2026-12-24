@@ -106,51 +106,12 @@ Ciphertext<DCRTPoly> wrapDeviceResult(CryptoContextImpl<DCRTPoly>& ctx, const Ci
 	return res;
 }
 
-constexpr std::string_view kAutoPrefix = "auto:"; // a rotation key's id: auto:<galois element>
-
-/// @brief Whether `label` can name an object in a binding record: 1 to 255 bytes of [A-Za-z0-9_.:-].
-bool isLabelText(std::string_view label) {
-	return !label.empty() && label.size() <= 255 && std::ranges::all_of(label, [](char ch) {
-		return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '.' || ch == ':' || ch == '-';
-	});
-}
-
-/// @brief An input role's binding label and big polynomial (BINDING_RECORD.md's object layout: a
-/// key's digit j has its b at 2j and its a at 2j + 1, a ciphertext's component c is c), or why it
-/// stays as recorded. `unnamed` marks an input a client supplies that no label can name: then no
-/// input or output of the program is labelled, as an upload would leave it at its recorded value.
-struct RoleLabel {
-	std::string label, why;
-	uint32_t bigPoly = 0;
-	bool unnamed	 = false;
-};
-
-RoleLabel inputLabel(const std::string& role, const std::string& id, const std::string& tag, size_t component, size_t digit) {
-	if (role == "key") {
-		// component 0 is a, any other b (writeInputRoles)
-		const auto bigPoly = static_cast<uint32_t>(2 * digit + (component == 0 ? 1 : 0));
-		if (id == "relin") {
-			return { "key:relin", "", bigPoly };
-		}
-		if (id.starts_with(kAutoPrefix)) {
-			return { "key:galois:" + id.substr(kAutoPrefix.size()), "", bigPoly };
-		}
-		return { "", "key " + id + " has no shared label", 0 };
-	}
-	if (role == "ciphertext" || role == "plaintext") {
-		if (tag.empty()) {
-			if (role == "plaintext") {
-				return { "", "a plaintext without a tag is a constant of the program", 0 };
-			}
-			return { "", "a ciphertext input without a tag has no name to bind by", 0, true };
-		}
-		std::string label = "input:" + tag;
-		if (!isLabelText(label)) {
-			return { "", "its tag \"" + tag + "\" cannot be a binding label (1 to 255 bytes of [A-Za-z0-9_.:-])", 0, true };
-		}
-		return { std::move(label), "", static_cast<uint32_t>(component) };
-	}
-	return { "", role + " is not bound by label", 0 };
+/// @brief Whether a plaintext its caller tagged `tag` is a constant of the program. The rule: a
+/// plaintext the caller tagged is an input, supplied at run time; an untagged one is a constant of
+/// the program. The rule is kept deliberately and is not to be extended: a tagged plaintext is the
+/// one run-time input that is no ciphertext, and its caller supplies it in the clear, unencrypted.
+bool plaintextIsConstant(const std::string& tag) {
+	return tag.empty();
 }
 
 } // namespace
@@ -232,6 +193,7 @@ void HazeEngine::loadContext(CryptoContextImpl<DCRTPoly>& ctx, const PublicKey<D
 	if (keyMap.find(keyTag_) != keyMap.end()) {
 		relinKey_	   = KsKey{};
 		relinKey_.id   = "relin";
+		relinKey_.label = hazebk::LabelBook::relinKey();
 		relinKey_.host = hazebk::extractEvalMultKeyLimbs(context, keyTag_);
 		haveRelinKey_  = true;
 	}
@@ -246,6 +208,7 @@ void HazeEngine::loadContext(CryptoContextImpl<DCRTPoly>& ctx, const PublicKey<D
 		RotKey rk;
 		rk.autoIndex = context->FindAutomorphismIndex(step);
 		rk.key.id	 = "auto:" + std::to_string(rk.autoIndex);
+		rk.key.label = hazebk::LabelBook::galoisKey(rk.autoIndex);
 		rk.key.host	 = hazebk::extractAutomorphismKeyLimbs(context, keyTag_, rk.autoIndex);
 		rotKeys_.emplace(step, std::move(rk));
 	}
@@ -370,9 +333,7 @@ void HazeEngine::teardown() {
 	}
 	outputs_.clear();
 	inputRoles_.clear();
-	unlabelled_.clear();
-	unnamedInputs_.clear();
-	labelled_.clear();
+	labels_.clear();
 	// Drop uploaded key chains before the device reset frees their meaning; the host limbs
 	// are re-extracted by the next loadContext.
 	relinKey_	  = KsKey{};
@@ -459,6 +420,7 @@ void HazeEngine::loadCiphertext(CryptoContextImpl<DCRTPoly>& /*ctx*/, Ciphertext
 	payload->noiseScaleDeg = host->GetNoiseScaleDeg();
 	payload->scalingFactor = host->GetScalingFactor();
 	payload->slots		   = host->GetSlots();
+	const std::string label = labels_.input(ct->tag);
 	for (size_t c = 0; c < payload->components.size(); ++c) {
 		InputRole r;
 		r.declared		= traceOnly_;
@@ -469,7 +431,7 @@ void HazeEngine::loadCiphertext(CryptoContextImpl<DCRTPoly>& /*ctx*/, Ciphertext
 		r.noiseScaleDeg = payload->noiseScaleDeg;
 		r.scalingFactor = payload->scalingFactor;
 		r.slots			= payload->slots;
-		noteInput(payload->components[c], r);
+		noteInput(payload->components[c], r, label, static_cast<uint32_t>(c));
 	}
 	payload->state		   = Residency::Uploaded;
 
@@ -535,7 +497,8 @@ void HazeEngine::loadPlaintext(CryptoContextImpl<DCRTPoly>& /*ctx*/, Plaintext& 
 
 	auto payload			  = std::make_shared<HazePtPayload>();
 	payload->towers			  = rows.size();
-	const bool declare		  = traceOnly_ && !pt->tag.empty(); // a constant keeps its words
+	const bool constant		  = plaintextIsConstant(pt->tag);
+	const bool declare		  = traceOnly_ && !constant; // a constant keeps its words
 	payload->chain			  = inputChain(rows, base, declare);
 	payload->noiseScaleDeg = ptImpl->GetNoiseScaleDeg();
 	payload->scalingFactor = ptImpl->GetScalingFactor();
@@ -550,7 +513,7 @@ void HazeEngine::loadPlaintext(CryptoContextImpl<DCRTPoly>& /*ctx*/, Plaintext& 
 		r.scalingFactor = payload->scalingFactor;
 		r.slots			= payload->slots;
 		r.extended		= extended;
-		noteInput(payload->chain, r);
+		noteInput(payload->chain, r, constant ? labels_.constant() : labels_.input(pt->tag), 0);
 	}
 
 	pt->device = std::make_any<std::shared_ptr<HazePtPayload>>(std::move(payload));
@@ -617,22 +580,22 @@ void HazeEngine::materialize() {
 				hazeCheck(hazeSetOutputMetadata(comp[0], &metadata), "hazeSetOutputMetadata");
 			}
 		}
+		if (payload->towers == 0) {
+			continue;
+		}
+		// Every output has a label: its caller's tag, or the engine's name for it.
+		const std::string tag	= o < outputTags_.size() ? outputTags_[o] : std::string();
+		const std::string label = labels_.output(tag);
 		// The name each component goes by in the outputs index, read before the finalize
 		// consumes the pending outputs.
 		for (size_t c = 0; c < payload->components.size(); ++c) {
-			if (payload->towers == 0) {
-				continue;
-			}
 			char name[256];
 			hazeCheck(hazeOutputGroupName(payload->components[c][0], name, sizeof name), "hazeOutputGroupName");
-			outputRoles_.push_back(OutputRole{ name, o < outputTags_.size() ? outputTags_[o] : std::string(), c, payload->towers });
-			const std::string label = "output:" + outputRoles_.back().tag;
-			if (unnamedInputs_.empty() && !outputRoles_.back().tag.empty() && isLabelText(label)) {
-				hazeCheck(hazeLabelOutput(payload->components[c][0], label.c_str(), static_cast<uint32_t>(c)), "hazeLabelOutput");
-			}
+			outputRoles_.push_back(OutputRole{ name, tag, c, payload->towers });
+			hazeCheck(hazeLabelOutput(payload->components[c][0], label.c_str(), static_cast<uint32_t>(c)), "hazeLabelOutput");
 		}
 	}
-	labelInputsAndOutputs();
+	labels_.reportEngineNames(std::cerr);
 	if (traceOnly_) {
 		hazeCheck(hazeWriteProgram(), "hazeWriteProgram"); // the program, no replay
 	} else {
@@ -795,6 +758,7 @@ std::any HazeEngine::cloneCiphertextBackend(CryptoContextImpl<DCRTPoly>& /*ctx*/
 			}
 			return rows;
 		};
+		const std::string label = labels_.input(src.tag);
 		for (const auto& srcComp : srcPayload->components) {
 			clone->components.push_back(traceOnly_ ? LimbChain::declared(polyBytes_, qPrefix(srcPayload->towers))
 												   : LimbChain(pull(srcComp), qPrefix(srcPayload->towers)));
@@ -807,7 +771,7 @@ std::any HazeEngine::cloneCiphertextBackend(CryptoContextImpl<DCRTPoly>& /*ctx*/
 			r.noiseScaleDeg = clone->noiseScaleDeg;
 			r.scalingFactor = clone->scalingFactor;
 			r.slots			= clone->slots;
-			noteInput(clone->components.back(), r);
+			noteInput(clone->components.back(), r, label, static_cast<uint32_t>(r.component));
 		}
 		clone->state = Residency::Uploaded;
 	}
@@ -1274,13 +1238,14 @@ HazeEngine::Operand HazeEngine::scalarInputCore(const Operand& x, const std::vec
 		InputRole r;
 		r.declared		= traceOnly_;
 		r.role			= "scalar";
-		r.tag			= "scalar:" + std::to_string(scalarCount_++);
+		const size_t n	= scalarCount_++; // one number for the role's tag and the label
+		r.tag			= "scalar:" + std::to_string(n);
 		r.kind			= add ? "add" : "mul";
 		r.value			= value;
 		r.factors		= factors;
 		r.towers		= x.towers;
 		r.noiseScaleDeg = x.noiseScaleDeg;
-		noteInput(in, r);
+		noteInput(in, r, labels_.scalarInput(n), 0);
 	}
 	std::vector<LimbChain> outs;
 	if (add) {
@@ -1746,7 +1711,7 @@ LimbChain HazeEngine::inputChain(const std::vector<std::vector<uint64_t>>& rows,
 	return LimbChain(rows, base);
 }
 
-void HazeEngine::noteInput(const LimbChain& chain, InputRole role) {
+void HazeEngine::noteInput(const LimbChain& chain, InputRole role, const std::string& label, uint32_t bigPoly) {
 	if (chain.empty()) {
 		return;
 	}
@@ -1757,48 +1722,13 @@ void HazeEngine::noteInput(const LimbChain& chain, InputRole role) {
 	}
 	hazeCheck(err, "hazeInputGroupName");
 	role.name = name;
-	const RoleLabel l = inputLabel(role.role, role.id, role.tag, role.component, role.digit);
-	if (!l.label.empty()) {
-		// Now, while chain[0] still names this upload: a later free or upload at its addresses
-		// would leave haze no way to name it, though the program reads it all epoch. Nothing is
-		// recorded after the flush, so an upload then takes no label.
-		if (!executed_) {
-			// A second upload under a label another upload took (an input freed and uploaded again
-			// under its tag) is a second object the program reads, and a binding record names each
-			// object once: no label can bind both, so the program takes none.
-			const auto [owner, first] = labelled_.try_emplace({ l.label, l.bigPoly }, role.name);
-			if (first || owner->second == role.name) {
-				hazeCheck(hazeLabelInput(chain[0], l.label.c_str(), l.bigPoly), "hazeLabelInput");
-			} else {
-				unnamedInputs_.push_back(role.name + ": its label " + l.label + " names an earlier upload too");
-			}
-		}
-	} else if (l.unnamed) {
-		unnamedInputs_.push_back(role.name + ": " + l.why);
-	} else {
-		unlabelled_.push_back(role.name + ": " + l.why);
+	// Every upload has a label, given now, while chain[0] still names it: a later free or upload
+	// at its addresses would leave haze no way to name it, though the program reads it all epoch.
+	// Nothing is recorded after the flush, so an upload then takes no label.
+	if (!executed_) {
+		hazeCheck(hazeLabelInput(chain[0], label.c_str(), bigPoly), "hazeLabelInput");
 	}
 	inputRoles_.push_back(std::move(role));
-}
-
-void HazeEngine::labelInputsAndOutputs() {
-	if (!unnamedInputs_.empty()) {
-		std::cerr << "haze backend: input " << unnamedInputs_.front()
-				  << "; the program is written without binding labels and takes no uploads\n";
-		// The inputs noted before it were labelled as they came: none of them may stay.
-		hazeCheck(hazeDropLabels(), "hazeDropLabels");
-		return;
-	}
-	for (const OutputRole& r : outputRoles_) {
-		if (r.tag.empty()) {
-			unlabelled_.push_back(r.name + ": an output without a tag");
-		} else if (!isLabelText("output:" + r.tag)) {
-			unlabelled_.push_back(r.name + ": its tag \"" + r.tag + "\" cannot be a binding label");
-		}
-	}
-	for (const std::string& line : unlabelled_) {
-		std::cerr << "haze backend: left as recorded: " << line << "\n";
-	}
 }
 
 namespace {
@@ -1838,7 +1768,7 @@ void HazeEngine::writeInputRoles() {
 		bool omitted	   = r.declared;
 		// An untagged plaintext is a constant of the program (a mask, a refresh table): no
 		// runtime can supply its words, so it is never omitted.
-		const bool constant = r.role == "plaintext" && r.tag.empty();
+		const bool constant = r.role == "plaintext" && plaintextIsConstant(r.tag);
 		if (!constant && std::find(omit.begin(), omit.end(), r.role) != omit.end()) {
 			const auto bin = dir / ("fideslib.input_" + r.name + ".bin");
 			std::error_code ec;
@@ -1920,9 +1850,9 @@ void HazeEngine::ensureKeyUploaded(KsKey& key) {
 		r.digit	 = d;
 		r.towers = qpBaseFull.size();
 		r.component = 0;
-		noteInput(key.aDigits.back(), r);
+		noteInput(key.aDigits.back(), r, key.label, hazebk::keyBigPoly(d, true));
 		r.component = 1;
-		noteInput(key.bDigits.back(), r);
+		noteInput(key.bDigits.back(), r, key.label, hazebk::keyBigPoly(d, false));
 	}
 	key.uploaded = true;
 	// hybridKeyswitch only needs numPartQ_ after this point; drop the per-key host limbs, which
@@ -2401,7 +2331,7 @@ const LimbChain& HazeEngine::monomialChain(CryptoContextImpl<DCRTPoly>& ctx, uin
 	InputRole role;
 	role.role	= "plaintext";
 	role.towers = rows.size();
-	noteInput(uploaded, role);
+	noteInput(uploaded, role, labels_.constant(), 0);
 	return uploaded;
 }
 
@@ -2484,6 +2414,7 @@ HazeEngine::KsKey& HazeEngine::autoKeyFor(CryptoContextImpl<DCRTPoly>& ctx, uint
 		auto& context = hostContext(ctx);
 		KsKey key;
 		key.id	 = "auto:" + std::to_string(autoIndex);
+		key.label = hazebk::LabelBook::galoisKey(autoIndex);
 		key.host = hazebk::extractAutomorphismKeyLimbs(context, keyTag_, autoIndex);
 		it		 = autoKeys_.emplace(autoIndex, std::move(key)).first;
 	}
@@ -2507,9 +2438,10 @@ HazeEngine::SparseSwitchKey& HazeEngine::sparseKeyFor(CryptoContextImpl<DCRTPoly
 		r.id		= "sparse";
 		r.towers	= base.size();
 		r.component = 0;
-		noteInput(key.a, r);
+		// One digit (extractSparseSwitchKeyLimbs throws on any other shape), so one a and one b.
+		noteInput(key.a, r, hazebk::LabelBook::sparseKeyHalf(true), 0);
 		r.component = 1;
-		noteInput(key.b, r);
+		noteInput(key.b, r, hazebk::LabelBook::sparseKeyHalf(false), 0);
 		key.uploaded					 = true;
 		key.host.a_limbs.clear();
 		key.host.b_limbs.clear();

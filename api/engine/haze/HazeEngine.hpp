@@ -5,6 +5,7 @@
 
 #include "engine/Engine.hpp"
 #include "engine/haze/HazeKeyExtract.hpp"
+#include "engine/haze/HazeLabels.hpp"
 #include "engine/haze/HazePayload.hpp"
 #include "engine/haze/HazeScalarEncode.hpp"
 
@@ -306,6 +307,10 @@ class HazeEngine : public Engine {
 	/// serves every operand. The engine's own constants (the refresh's) stay immediates.
 	/// Each such input is role "scalar", named "scalar:<n>" in program order, with its kind, value
 	/// and per-limb factors in fideslib.input_roles.json.
+	///
+	/// EXCEPTION, kept on purpose for now: a scalar is an immediate in the instruction stream, and
+	/// this mode alone uploads one as a labelled input ("input:scalar_<n>"). It needs to be handled
+	/// properly later; do not build on it.
 	bool scalarInputs_ = false;
 	/// @brief FIDESLIB_HAZE_SCALAR_INPUTS=patch: the same operands stay immediates, one word per
 	/// tower, so the program carries no polynomial for them. Every such operation is recorded
@@ -361,6 +366,8 @@ class HazeEngine : public Engine {
 	struct KsKey {
 		/// @brief The key's identity among the context's keys: "relin" or "auto:<automorphism index>".
 		std::string id;
+		/// @brief The key's binding label (LabelBook::relinKey or galoisKey).
+		std::string label;
 		hazebk::HybridKeyswitchLimbs host;
 		std::vector<hazebk::LimbChain> aDigits; // [digit] -> |Q|+|P| rows
 		std::vector<hazebk::LimbChain> bDigits;
@@ -678,20 +685,13 @@ class HazeEngine : public Engine {
 	};
 	std::vector<OutputRole> outputRoles_;
 	/// @brief Record the role of the input `chain` was just uploaded as (its haze input name), and
-	/// give haze its binding label now, while the address still names the upload: haze keeps the
-	/// label once the upload is freed, which can happen before the flush.
-	void noteInput(const hazebk::LimbChain& chain, InputRole role);
-	/// @brief Inputs and outputs that stay as recorded (no shared label), and inputs a client
-	/// supplies that no label can name (a ciphertext without a tag, a tag no label can carry, a
-	/// label an earlier upload took), which leave the whole program unlabelled. Each with why.
-	std::vector<std::string> unlabelled_, unnamedInputs_;
-	/// @brief The upload (its haze input name) each label went to, by label and big polynomial.
-	std::map<std::pair<std::string, uint32_t>, std::string> labelled_;
-	/// @brief Before the flush: when an input has no name to bind by, drop every label haze holds
-	/// (the inputs were labelled as they were noted), so the program is written without a binding
-	/// record; otherwise list what stays as recorded. The outputs are labelled by the caller, and
-	/// only when no input is unnamed.
-	void labelInputsAndOutputs();
+	/// name it to haze as big polynomial `bigPoly` of the object `label` now, while the address
+	/// still names the upload: haze keeps the label once the upload is freed, which can happen
+	/// before the flush.
+	void noteInput(const hazebk::LimbChain& chain, InputRole role, const std::string& label, uint32_t bigPoly);
+	/// @brief The binding labels of the program: each upload site and each output asks it for
+	/// its object's name.
+	hazebk::LabelBook labels_;
 	/// @brief Write fideslib.input_roles.json; with FIDESLIB_HAZE_OMIT_INPUTS (a comma list of
 	/// roles, e.g. "key"), empty the recorded words of those inputs and mark them omitted: the
 	/// runtime supplies them (keys it holds resident), and the program keeps only their slots.

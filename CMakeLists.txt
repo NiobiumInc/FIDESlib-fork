@@ -64,6 +64,11 @@ set(FIDESLIB_HAZE_DIR "" CACHE PATH "Override: externally-built haze tree (empty
 # (<dir>/build/libhaze.so); a release build configures haze into its own build
 # directory, so the headers and the artifact no longer share a root.
 set(FIDESLIB_HAZE_LIB "" CACHE FILEPATH "Override: path to libhaze.{so,dylib} (empty derives it from FIDESLIB_HAZE_DIR).")
+# Prefix of an installed nbbf library (static, PIC), handed to the vendored haze
+# build. With it, finalizing a haze program also writes its labelled inputs, keys
+# and constants as NBBF upload files; empty (default), none are written. An
+# externally-built haze (FIDESLIB_HAZE_DIR) decides this in its own build.
+set(FIDESLIB_NBBF_DIR "" CACHE PATH "Prefix of an installed nbbf library for the vendored haze build (empty: haze writes no NBBF upload files).")
 
 # Export compile commands for debugging.
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE INTERNAL "")
@@ -464,6 +469,17 @@ if (FIDESLIB_ENABLE_HAZE)
         set(_HAZE_SO "${_HAZE_DIR}/build/libhaze${CMAKE_SHARED_LIBRARY_SUFFIX}")
     endif ()
 
+    # fhetch's binding record reader (its nbfhetch_formats library), for the tests that read the
+    # record haze wrote: libhaze does not export the reader, and the haze build leaves the
+    # archive under the directory libhaze is in. Without the fhetch tree the haze tree vendors
+    # (haze built against a fhetch elsewhere) there is no reader, and those tests are not compiled.
+    get_filename_component(_HAZE_LIB_DIR "${_HAZE_SO}" DIRECTORY)
+    set(_FHETCH_INCLUDE "${_HAZE_DIR}/vendor/niobium-fhetch/include")
+    set(_FHETCH_FORMATS "")
+    if (EXISTS "${_FHETCH_INCLUDE}/niobium/binding_record.h")
+        set(_FHETCH_FORMATS "${_HAZE_LIB_DIR}/vendor/niobium-fhetch/libnbfhetch_formats.a")
+    endif ()
+
     if (_HAZE_VENDORED)
         if (NOT EXISTS "${_HAZE_DIR}/Makefile")
             message(FATAL_ERROR "vendored haze missing at ${_HAZE_DIR}. Run: "
@@ -473,17 +489,21 @@ if (FIDESLIB_ENABLE_HAZE)
         # stock-OpenFHE + e2e build (not needed to produce libhaze). Builds at build time,
         # so configure stays fast; requires cmake/ninja/make on PATH.
         include(ExternalProject)
+        set(_HAZE_NBBF_ARG "")
+        if (FIDESLIB_NBBF_DIR)
+            set(_HAZE_NBBF_ARG "NBBF_DIR=${FIDESLIB_NBBF_DIR}")
+        endif ()
         ExternalProject_Add(niobium_haze
             SOURCE_DIR        "${_HAZE_DIR}"
             BUILD_IN_SOURCE   1
             CONFIGURE_COMMAND ""
-            BUILD_COMMAND     make build MODE=release HAZE_BUILD_E2E_TESTS=0
+            BUILD_COMMAND     make build MODE=release HAZE_BUILD_E2E_TESTS=0 ${_HAZE_NBBF_ARG}
             INSTALL_COMMAND   ""
             # Always invoke haze's make: it is timestamp-incremental, so this is a
             # cheap no-op when nothing changed and recompiles only what a submodule
             # bump touched (a haze update thus triggers a haze rebuild automatically).
             BUILD_ALWAYS      1
-            BUILD_BYPRODUCTS  "${_HAZE_SO}"
+            BUILD_BYPRODUCTS  "${_HAZE_SO}" ${_FHETCH_FORMATS}
         )
     else ()
         if (NOT EXISTS "${_HAZE_SO}")
@@ -514,6 +534,18 @@ if (FIDESLIB_ENABLE_HAZE)
         set_property(TARGET haze::haze APPEND PROPERTY
             INTERFACE_LINK_OPTIONS "-Wl,-rpath,${_HAZE_DIR}/build")
         add_dependencies(fideslib niobium_haze)
+    endif ()
+
+    # The vendored build makes the archive at build time; any other must have it already.
+    if (_FHETCH_FORMATS AND (_HAZE_VENDORED OR EXISTS "${_FHETCH_FORMATS}"))
+        add_library(fideslib_binding_reader STATIC IMPORTED GLOBAL)
+        set_target_properties(fideslib_binding_reader PROPERTIES
+            IMPORTED_LOCATION "${_FHETCH_FORMATS}"
+            INTERFACE_INCLUDE_DIRECTORIES "${_FHETCH_INCLUDE}"
+        )
+        if (_HAZE_VENDORED)
+            add_dependencies(fideslib_binding_reader niobium_haze)
+        endif ()
     endif ()
 
     target_compile_definitions(fideslib PUBLIC FIDESLIB_ENABLE_HAZE)
@@ -733,6 +765,8 @@ if (FIDESLIB_COMPILE_TESTS)
 
     if (FIDESLIB_ENABLE_CUDA)
         file(GLOB_RECURSE TEST_SOURCE ${TEST_SOURCE_DIR}/*.cpp ${TEST_SOURCE_DIR}/*.cu)
+        # test/binding needs the binding record reader and is added below, where there is one.
+        list(FILTER TEST_SOURCE EXCLUDE REGEX "^${TEST_SOURCE_DIR}/binding/")
         # The multi-GPU tests include nccl.h unconditionally, so on a machine
         # without NCCL the whole suite failed to build (single-GPU CI runners).
         # Leave them out when NCCL is absent; the library itself already builds
@@ -783,6 +817,22 @@ if (FIDESLIB_COMPILE_TESTS)
         target_link_libraries(fideslib-cpu-test PRIVATE gtest gtest_main fideslib)
         set_target_properties(fideslib-cpu-test PROPERTIES POSITION_INDEPENDENT_CODE ON)
         gtest_discover_tests(fideslib-cpu-test DISCOVERY_MODE PRE_TEST)
+    endif ()
+
+    # test/binding reads the binding record haze wrote with fhetch's own reader, so it is part of
+    # a test binary only where there is one. A build without the reader has no such tests rather
+    # than skipped ones; the haze CI job checks that its binary has them (check_coverage.py).
+    if (TARGET fideslib_binding_reader)
+        file(GLOB BINDING_TEST_SOURCE ${TEST_SOURCE_DIR}/binding/*.cpp)
+        if (FIDESLIB_ENABLE_CUDA)
+            set_source_files_properties(${BINDING_TEST_SOURCE} PROPERTIES LANGUAGE CUDA)
+        endif ()
+        foreach (_test fideslib-test fideslib-cpu-test)
+            if (TARGET ${_test})
+                target_sources(${_test} PRIVATE ${BINDING_TEST_SOURCE})
+                target_link_libraries(${_test} PRIVATE fideslib_binding_reader)
+            endif ()
+        endforeach ()
     endif ()
 
 endif ()
