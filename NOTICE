@@ -2,9 +2,9 @@ THIRD-PARTY SOFTWARE NOTICES AND INFORMATION
 ============================================================
 
 Project: FIDESlib-fork
-Generated: 2026-12-09
+Generated: 2026-12-25
 Tool: SCANOSS (snippet detection with License dataset)
-Components: 78
+Components: 76
 
 This file lists all third-party software components detected
 in this repository, along with their licenses and copyright
@@ -29,10 +29,10 @@ LICENSE SUMMARY
   Apache-2.0 WITH LLVM-exception: 2 component(s)
   Apache-2.0 WITH LLVM-exception AND NCSA: 1 component(s)
   Apache-2.0 WITH LLVM-exception AND NCSA AND NCSA OR MIT AND NCSA AND MIT: 1 component(s)
-  BSD-2-Clause: 7 component(s)
-  BSD-3-Clause: 31 component(s)
+  BSD-2-Clause: 8 component(s)
+  BSD-3-Clause: 32 component(s)
   BSD-3-Clause-LBNL: 1 component(s)
-  BSL-1.0: 1 component(s)
+  BSL-1.0: 2 component(s)
   CC-BY-4.0: 1 component(s)
   CC0-1.0: 1 component(s)
   EPL-2.0 [COPYLEFT]: 1 component(s)
@@ -42,8 +42,8 @@ LICENSE SUMMARY
   ISC: 1 component(s)
   LGPL-2.1-only [COPYLEFT]: 2 component(s)
   LGPL-3.0-only [COPYLEFT]: 1 component(s)
-  MIT: 18 component(s)
-  MPL-2.0 [COPYLEFT]: 1 component(s)
+  MIT: 16 component(s)
+  MPL-2.0 [COPYLEFT]: 2 component(s)
   NCSA: 4 component(s)
   OpenSSL: 1 component(s)
   UNKNOWN: 2 component(s)
@@ -190,15 +190,6 @@ COMPONENT ATTRIBUTIONS
     Copyright COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM; DAMAGES OR OTHER
     Copyright copyright owner or entity authorized by
   License: Apache-2.0
-
-  conan-googletest
-  Version: 1.9.0-b3
-  Source: https://github.com/odant/conan-googletest
-  PURL: pkg:github/odant/conan-googletest
-  Copyright:
-    Copyright 2008; Google Inc.
-    Copyright 2009; Google Inc.
-  License: MIT
 
   controlr
   Version: 1.9.0
@@ -611,15 +602,6 @@ COMPONENT ATTRIBUTIONS
     Copyright copyright owner or entity authorized by
   License: Apache-2.0, BSD-2-Clause, BSD-3-Clause, MIT
 
-  gym-app
-  Version: v1.0.0
-  Source: https://github.com/thavarshan/gym-app
-  PURL: pkg:github/thavarshan/gym-app
-  Copyright:
-    Copyright 2005; Google Inc.
-    Copyright 2018; Google Inc.
-  License: MIT
-
   HELICS
   Version: v1.0.0-beta.2
   Source: https://github.com/GMLC-TDC/HELICS
@@ -942,7 +924,7 @@ COMPONENT ATTRIBUTIONS
   Copyright:
     Copyright 2017 Google Inc
     Copyright 2007; Google Inc.
-  License: Apache-2.0
+  License: Apache-2.0, BSD-2-Clause, BSD-3-Clause, BSL-1.0, MPL-2.0
 
   NVTX
   Version: v3.1.0-c-cpp
