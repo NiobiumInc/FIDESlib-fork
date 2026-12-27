@@ -520,6 +520,48 @@ FIDES_TEST_IF(OnHaze(), HazeRoles, KeysAndConstantsAreLabelledByKind) {
 	}
 }
 
+// One Galois element has one key, however the program reaches it. A rotation takes its key by
+// slot step and a sum over the slots takes its keys by automorphism index: a program doing both
+// with element 5 once uploaded that key twice under the one label, which the recorder refuses
+// (no binding record, and no program written). The key is uploaded, and labelled, once.
+FIDES_TEST_IF(OnHaze(), HazeRoles, KeyReachedByStepAndByIndexIsOneObject) {
+	for (const bool traceOnly : { false, true }) {
+		SCOPED_TRACE(traceOnly ? "trace-only" : "run");
+		RunsDir runs("labels-one-key");
+		ScopedEnv env;
+		RecordInto(env, runs, traceOnly);
+		Context c	 = MakeContext({ 1, 2, 3, 4, 5, 6, 7 });
+		auto input	 = c.cc->MakeCKKSPackedPlaintext(kValues);
+		auto ct		 = c.cc->Encrypt(input, c.keys.publicKey);
+		auto rotated = c.cc->EvalRotate(ct, 1);									  // element 5, by step
+		auto summed	 = c.cc->AccumulateSum(ct, static_cast<int>(kValues.size())); // element 5 and others, by index
+		c.cc->MarkOutput(rotated);
+		c.cc->MarkOutput(summed);
+		auto gotRotated = DecryptValues(c, rotated, kValues.size());
+		auto gotSummed	= DecryptValues(c, summed, kValues.size());
+		if (!traceOnly) {
+			double sum = 0.0;
+			for (const double v : kValues)
+				sum += v;
+			for (size_t i = 0; i < kValues.size(); ++i)
+				EXPECT_NEAR(gotRotated[i], kValues[(i + 1) % kValues.size()], 1e-3) << "slot " << i;
+			EXPECT_NEAR(gotSummed[0], sum, 1e-3);
+		}
+		const nb::BindingRecord record = Record(runs);
+
+		const Names keys = Labels(record, nb::Kind::Key);
+		EXPECT_EQ(std::count(keys.begin(), keys.end(), "key:galois:5"), 1);
+		EXPECT_GE(keys.size(), 2u) << "the sum over 8 slots uses more than one Galois element";
+		for (const std::string& key : keys) {
+			EXPECT_EQ(key.rfind("key:galois:", 0), 0u) << key << ": the program multiplies no two ciphertexts";
+			const nb::Object* object = record.find(key);
+			ASSERT_NE(object, nullptr) << key;
+			EXPECT_TRUE(object->poly_count >= 2 && object->poly_count % 2 == 0) << key << " has " << object->poly_count << " big polynomials, not an a and a b for each digit";
+		}
+		EXPECT_EQ(Labels(record, nb::Kind::Output), (Names{ "output:untagged_0", "output:untagged_1" }));
+	}
+}
+
 // EXCEPTION, kept on purpose for now (see LabelBook::scalarInput): FIDESLIB_HAZE_SCALAR_INPUTS=1
 // uploads the double operand of ct x double and ct + double as an input. Each is bound as an input
 // of one big polynomial, under the number its role has in program order.

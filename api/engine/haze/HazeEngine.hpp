@@ -471,8 +471,13 @@ class HazeEngine : public Engine {
 	/// step in rotKeys_. Built from rotKeys_; used by the slots-aware GetRotationKey port (#7,
 	/// incl. the alternate slot-compatible key search) so rotateCore can pick CUDA's actual_index.
 	std::map<int32_t, int32_t> rotKeyIndex_;
+	/// @brief Automorphism index -> the slot step in rotKeys_ whose key it is. autoKeyFor looks
+	/// here first, so one Galois element has one KsKey (one upload, one binding label) whether
+	/// it is reached by step (rotateCore) or by index (accumulate, bootstrap).
+	std::map<uint32_t, int32_t> rotKeyByAuto_;
 	/// @brief Lazily-extracted automorphism keys by raw automorphism index (bootstrap
-	/// rotations, conjugation 2N−1, and any rotation step not in rotKeys_).
+	/// rotations, conjugation 2N−1, and any rotation step not in rotKeys_). Never holds an
+	/// index that rotKeyByAuto_ has.
 	std::map<uint32_t, KsKey> autoKeys_;
 	/// @brief The key that takes a SPARSE_ENCAPSULATED secret to its sparse key (automorphism index 2N-4):
 	/// two primes, one digit, extracted at first use and uploaded once.

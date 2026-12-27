@@ -198,6 +198,7 @@ void HazeEngine::loadContext(CryptoContextImpl<DCRTPoly>& ctx, const PublicKey<D
 		haveRelinKey_  = true;
 	}
 	rotKeys_.clear();
+	rotKeyByAuto_.clear();
 	autoKeys_.clear();
 	sparseKey_.reset();
 	monomials_.clear();
@@ -211,6 +212,12 @@ void HazeEngine::loadContext(CryptoContextImpl<DCRTPoly>& ctx, const PublicKey<D
 		rk.key.label = hazebk::LabelBook::galoisKey(rk.autoIndex);
 		rk.key.host	 = hazebk::extractAutomorphismKeyLimbs(context, keyTag_, rk.autoIndex);
 		rotKeys_.emplace(step, std::move(rk));
+	}
+	// The same keys by automorphism index, so autoKeyFor hands out the registered key instead of
+	// extracting (and uploading, and labelling) a second copy of one Galois element's key.
+	rotKeyByAuto_.clear();
+	for (const auto& [step, rk] : rotKeys_) {
+		rotKeyByAuto_.emplace(rk.autoIndex, step); // steps congruent mod N/2 share an index: first wins, as in rotKeyIndex_
 	}
 	// Index the registered keys by CUDA's normalized rotation index ((step mod N/2), positive),
 	// so rotateCore can replicate GetRotationKey's slots-aware actual_index selection (#7).
@@ -339,6 +346,8 @@ void HazeEngine::teardown() {
 	relinKey_	  = KsKey{};
 	haveRelinKey_ = false;
 	rotKeys_.clear();
+	rotKeyIndex_.clear();
+	rotKeyByAuto_.clear();
 	autoKeys_.clear();
 	sparseKey_.reset();
 	monomials_.clear();
@@ -2409,6 +2418,14 @@ Ciphertext<DCRTPoly> HazeEngine::compress(CryptoContextImpl<DCRTPoly>& ctx, cons
 // ---- Rotation + accumulate ----
 
 HazeEngine::KsKey& HazeEngine::autoKeyFor(CryptoContextImpl<DCRTPoly>& ctx, uint32_t autoIndex) {
+	// One Galois element is one key: a registered rotation key (EvalRotateKeyGen) serves the
+	// by-index callers too (accumulate, bootstrap, conjugation). A second KsKey for the same
+	// element would upload the same rows again under the same binding label, which the recorder
+	// refuses ("key:galois:<g> names big polynomial 0 twice") and which costs the key's card
+	// memory twice.
+	if (auto reg = rotKeyByAuto_.find(autoIndex); reg != rotKeyByAuto_.end()) {
+		return rotKeys_.at(reg->second).key;
+	}
 	auto it = autoKeys_.find(autoIndex);
 	if (it == autoKeys_.end()) {
 		auto& context = hostContext(ctx);
