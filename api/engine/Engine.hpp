@@ -139,6 +139,9 @@ class Engine {
 
 	// ---- Rotation ----
 	virtual Ciphertext<DCRTPoly> evalRotate(CryptoContextImpl<DCRTPoly>& ctx, const Ciphertext<DCRTPoly>& ciphertext, int32_t index);
+	/// @brief Complex conjugation: the automorphism 2N-1 key switched with the conjugation key
+	/// (OpenFHE Conjugate, EvalAutomorphism(M-1)).
+	virtual Ciphertext<DCRTPoly> evalConjugate(CryptoContextImpl<DCRTPoly>& ctx, const Ciphertext<DCRTPoly>& ciphertext);
 	virtual void evalRotateInPlace(CryptoContextImpl<DCRTPoly>& ctx, Ciphertext<DCRTPoly>& ciphertext, int32_t index);
 	virtual std::shared_ptr<void> evalFastRotationPrecompute(CryptoContextImpl<DCRTPoly>& ctx, const Ciphertext<DCRTPoly>& ct);
 	virtual Ciphertext<DCRTPoly>

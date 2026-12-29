@@ -141,6 +141,10 @@ Ciphertext<DCRTPoly> Engine::evalRotate(CryptoContextImpl<DCRTPoly>&, const Ciph
 	notImplemented("evalRotate");
 }
 
+Ciphertext<DCRTPoly> Engine::evalConjugate(CryptoContextImpl<DCRTPoly>&, const Ciphertext<DCRTPoly>&) {
+	notImplemented("evalConjugate");
+}
+
 void Engine::evalRotateInPlace(CryptoContextImpl<DCRTPoly>&, Ciphertext<DCRTPoly>&, int32_t) {
 	notImplemented("evalRotateInPlace");
 }

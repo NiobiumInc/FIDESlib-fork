@@ -1208,6 +1208,11 @@ Ciphertext<DCRTPoly> CryptoContextImpl<DCRTPoly>::EvalRotate(const Ciphertext<DC
 	return engine_->evalRotate(*this, ciphertext, index);
 }
 
+Ciphertext<DCRTPoly> CryptoContextImpl<DCRTPoly>::EvalConjugate(const Ciphertext<DCRTPoly>& ciphertext) {
+	RequireDegree1(ciphertext, "EvalConjugate");
+	return engine_->evalConjugate(*this, ciphertext);
+}
+
 void CryptoContextImpl<DCRTPoly>::EvalRotateInPlace(Ciphertext<DCRTPoly>& ciphertext, int32_t index) {
 	RequireDegree1(ciphertext, "EvalRotateInPlace");
 	engine_->evalRotateInPlace(*this, ciphertext, index);
