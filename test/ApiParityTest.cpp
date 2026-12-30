@@ -1199,6 +1199,32 @@ TEST_P(ApiParityBootstrapTest, EvalBootstrap) {
 	ExpectSlotsNear(cc, keys.secretKey, got, oracle, kSlots, 1e-2);
 }
 
+// EvalConjugate against OpenFHE's conjugation (EvalAutomorphism with the index 2N-1 and the key
+// EvalBootstrapKeyGen made): the same towers, at a fresh level and after one level is spent.
+TEST_P(ApiParityBootstrapTest, EvalConjugate) {
+	// One program per context: both conjugations are declared outputs before any readback.
+	const uint32_t conjIndex = 2 * kRingDim - 1;
+	std::vector<Ciphertext<DCRTPoly>> results;
+	std::vector<lbcrypto::Ciphertext<lbcrypto::DCRTPoly>> inputs;
+	for (uint32_t level : { 0u, 1u }) {
+		auto pt = cc->MakeCKKSPackedPlaintext(v1, 1, level, nullptr, kSlots);
+		auto ct = cc->Encrypt(pt, keys.publicKey);
+		inputs.push_back(LbCt(ct));
+		auto res = cc->EvalConjugate(ct);
+		EXPECT_EQ(res->GetLevel(), ct->GetLevel());
+		EXPECT_EQ(res->GetNoiseScaleDeg(), ct->GetNoiseScaleDeg());
+		cc->MarkOutput(res);
+		results.push_back(res);
+	}
+	for (size_t i = 0; i < results.size(); ++i) {
+		auto got	= HostCt(cc, results[i]);
+		auto oracle = LbCc(cc)->EvalAutomorphism(inputs[i], conjIndex, LbCc(cc)->GetEvalAutomorphismKeyMap(inputs[i]->GetKeyTag()));
+		ASSERT_EQ_CIPHERTEXT_N(oracle, got, 2);
+		// real slots: the conjugate decrypts to the input
+		ExpectSlotsNear(cc, keys.secretKey, got, inputs[i], kSlots, 1e-6);
+	}
+}
+
 // The suite has no cases on the backends it does not apply to.
 GTEST_ALLOW_UNINSTANTIATED_PARAMETERIZED_TEST(ApiParityBootstrapTest);
 INSTANTIATE_TEST_SUITE_P(LevelBudgets, ApiParityBootstrapTest,

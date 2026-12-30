@@ -367,6 +367,11 @@ template <> class CryptoContextImpl<DCRTPoly> {
 	Ciphertext<DCRTPoly> EvalSquareMutable(Ciphertext<DCRTPoly>& ct);
 
 	Ciphertext<DCRTPoly> EvalRotate(const Ciphertext<DCRTPoly>& ciphertext, int32_t index);
+	/// @brief Complex conjugation of the slots (OpenFHE's Conjugate: the automorphism 2N-1, key
+	/// switched with the conjugation key). The key is the one EvalBootstrapKeyGen stores in the
+	/// automorphism key map, so a key set that bootstraps already carries it. Level and noise
+	/// degree are the input's. A backend that does not implement it throws.
+	Ciphertext<DCRTPoly> EvalConjugate(const Ciphertext<DCRTPoly>& ciphertext);
 	void EvalRotateInPlace(Ciphertext<DCRTPoly>& ciphertext, int32_t index);
 
 	std::shared_ptr<void> EvalFastRotationPrecompute(const Ciphertext<DCRTPoly>& ct);

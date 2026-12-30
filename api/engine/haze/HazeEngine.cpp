@@ -2658,6 +2658,16 @@ void HazeEngine::evalRotateInPlace(CryptoContextImpl<DCRTPoly>& ctx, Ciphertext<
 	rebindPayload(*p, std::move(res.p->components), res);
 }
 
+Ciphertext<DCRTPoly> HazeEngine::evalConjugate(CryptoContextImpl<DCRTPoly>& ctx, const Ciphertext<DCRTPoly>& ciphertext) {
+	auto p = ensureCt(ctx, ciphertext);
+	requireComputable(*p, "EvalConjugate");
+	// OpenFHE Conjugate: the automorphism index M-1 = 2N-1, under the key EvalBootstrapKeyGen stores
+	// for that index (the one the bootstrap's own conjugations use, HazeBootstrap.cpp).
+	const uint32_t conjIndex = static_cast<uint32_t>(2 * ringDim_ - 1);
+	Operand res = rotateByAutoIndex(ctx, asOperand(p), conjIndex);
+	return wrapDeviceResult(ctx, ciphertext, std::move(res.p));
+}
+
 std::shared_ptr<void> HazeEngine::evalFastRotationPrecompute(CryptoContextImpl<DCRTPoly>& ctx, const Ciphertext<DCRTPoly>& ct) {
 	// #19: record the shared, key-independent ModUp/per-digit-NTT decomposition of c1 ONCE
 	// (CUDA c1.modupInto across the baby steps, Ciphertext.cpp:965). The returned handle is reused

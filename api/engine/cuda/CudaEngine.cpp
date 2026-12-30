@@ -540,6 +540,19 @@ void CudaEngine::evalRotateInPlace(CryptoContextImpl<DCRTPoly>& ctx, Ciphertext<
 	ct_gpu->rotate(index);
 }
 
+Ciphertext<DCRTPoly> CudaEngine::evalConjugate(CryptoContextImpl<DCRTPoly>& ctx, const Ciphertext<DCRTPoly>& ciphertext) {
+	ctx.LoadCiphertext(const_cast<Ciphertext<DCRTPoly>&>(ciphertext));
+	auto ct_gpu = deviceCt(ciphertext);
+	// The conjugation key (automorphism 2N-1) reaches the device with the bootstrap precomputation
+	// (AddBootstrapPrecomputation): a context that does not bootstrap has not loaded it.
+	if (!(*context_)->HasRotationKey(2 * (*context_)->N - 1, ct_gpu->keyID)) {
+		throw std::runtime_error("FIDESlib: EvalConjugate needs the conjugation key on the device; EvalBootstrapKeyGen makes it and the bootstrap setup loads it");
+	}
+	Ciphertext<DCRTPoly> result = std::make_shared<CiphertextImpl<DCRTPoly>>(*ciphertext);
+	deviceCt(result)->conjugate(*ct_gpu);
+	return result;
+}
+
 Ciphertext<DCRTPoly>
 CudaEngine::evalFastRotation(CryptoContextImpl<DCRTPoly>& ctx, const Ciphertext<DCRTPoly>& ct, const int32_t index, const uint32_t m, const std::shared_ptr<void>& precomp) {
 	ctx.LoadCiphertext(const_cast<Ciphertext<DCRTPoly>&>(ct));
